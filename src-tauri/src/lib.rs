@@ -2,6 +2,7 @@
 //! protocol logic: it asks these commands and renders what they return (AGENTS.md rule 1).
 
 mod avatar;
+mod drop;
 mod qr;
 mod settings;
 mod vault;
@@ -96,6 +97,7 @@ fn net_config(data: &Path) -> Res<NetConfig> {
         device_name: format!("Veasna Lite on {}", settings::os_name()),
         relay_list_urls: relay_list_urls(),
         lease_rank: Some(2),
+        quick_drop: s.lan.then(|| drop::folder(&s, data)),
     })
 }
 
@@ -116,6 +118,9 @@ async fn start(app: &AppHandle, state: &App, core: Core) -> Res<()> {
     let node = Node::start(core, net_config(&state.data)?).await.map_err(|e| {
         format!("Could not start the network: {e}. Another copy of Veasna Lite may be running.")
     })?;
+    if let Some(q) = node.quick_drop() {
+        drop::forward(app, &q);
+    }
     let mut rx = node.subscribe();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -168,6 +173,20 @@ struct UiEvent {
     contact_hex: String,
     /// The message id, for `message` and `file`.
     id: i64,
+}
+
+/// Tells the person a contact wants to drop files here, while the window is in the background.
+fn drop_alert(app: &AppHandle, device: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    if window_in_front(app) {
+        return;
+    }
+    let _ = app
+        .notification()
+        .builder()
+        .title("Quick Drop")
+        .body(format!("{device} wants to send you files. Open Veasna Lite to take them."))
+        .show();
 }
 
 /// The window is on screen and in front: the person sees new messages there.
@@ -1433,6 +1452,12 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            drop::drop_nearby,
+            drop::drop_send,
+            drop::drop_answer,
+            drop::drops,
+            drop::drop_folder,
+            drop::set_drop_folder,
             status,
             groups,
             create_group,

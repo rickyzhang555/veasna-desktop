@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Quick Drop: the ⇪ button opens a page that lists your own devices and contacts on the same network (Veasna Lite or Nokor IM). Send files or a whole folder straight to them, with no internet and no size limit, and see each drop's progress. Your own devices' drops are saved at once in Downloads → Veasna Quick Drop (or a folder you choose); a contact's drop asks you first and is declined after 60 seconds without an answer.
+- Quantum-safe signatures: every message this app sends is also signed with ML-DSA, as Nokor IM does, and contacts whose app signs this way are checked (core update).
 - Group chats of up to 50 people that work with ImCloud and Nokor IM groups: a New group button, a group page to rename it, add or remove people and leave, the sender's name above each message, and notifications that say who wrote in which group.
 - Quantum-safe keys: messages to a contact whose app publishes a quantum-safe key are wrapped with it too, and their profile says in words whether they are quantum-safe, partly or not yet (under the safety number).
 - Voice messages: the 🎤 button (shown while the message box is empty) records; Send or Cancel (Esc). Voice messages play in the chat with a waveform you can click or move through with the arrow keys, 1×/1.5×/2× speed, and a dot until they are played. The other side sees when theirs was played. The app asks for the microphone only when you record.

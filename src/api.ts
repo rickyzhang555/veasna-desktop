@@ -3,6 +3,42 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { PqStatus } from "./lib/pq";
 
+/** A device on this network that takes Quick Drops from this computer (PROTOCOL §6.5). */
+export interface NearbyDevice {
+  device_hex: string;
+  root_hex: string;
+  /** Its own name, or "" until it answered. */
+  device_name: string;
+  /** One of your devices (else a contact's). */
+  own: boolean;
+}
+
+export type DropState = "waiting" | "sending" | "receiving" | "done" | "declined" | "failed";
+
+/** One Quick Drop, sent or taken. */
+export interface Drop {
+  id: string;
+  incoming: boolean;
+  own: boolean;
+  root_hex: string;
+  device_name: string;
+  names: string[];
+  files: number;
+  total: number;
+  state: DropState;
+  reason: string;
+  saved_to: string[];
+  at_ms: number;
+}
+
+export interface DropEvent {
+  kind: "devices" | "offer" | "progress" | "finished";
+  id: string;
+  done: number;
+  total: number;
+  drop: Drop | null;
+}
+
 export type ContactState = "requested_out" | "requested_in" | "approved" | "blocked";
 
 export interface FileInfo {
@@ -183,6 +219,8 @@ export interface Settings {
   notify: boolean;
   /** Put the message text in those notifications. */
   notify_text: boolean;
+  /** Where Quick Drops are saved; "" for Downloads. */
+  drop_folder?: string;
 }
 
 export interface Connection {
@@ -356,6 +394,15 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
   setNotify: (notify: boolean, notifyText: boolean) => invoke<void>("set_notify", { notify, notifyText }),
+  /** Quick Drop: devices nearby, sending, answering a contact's drop, the list of drops. */
+  dropNearby: () => invoke<NearbyDevice[]>("drop_nearby"),
+  dropSend: (deviceHex: string, paths: string[]) => invoke<string>("drop_send", { deviceHex, paths }),
+  dropAnswer: (id: string, accept: boolean) => invoke<boolean>("drop_answer", { id, accept }),
+  drops: () => invoke<Drop[]>("drops"),
+  dropFolder: () => invoke<string>("drop_folder"),
+  /** "" puts it back in Downloads. Returns the folder in use. */
+  setDropFolder: (path: string) => invoke<string>("set_drop_folder", { path }),
+  onDrop: (f: (e: DropEvent) => void): Promise<UnlistenFn> => listen<DropEvent>("drop", (e) => f(e.payload)),
   onEvent: (f: (e: CoreEvent) => void): Promise<UnlistenFn> => listen<CoreEvent>("core", (e) => f(e.payload)),
   /** Why the code this device showed didn't work, in plain words. */
   onPairError: (f: (why: string) => void): Promise<UnlistenFn> => listen<string>("pair_error", (e) => f(e.payload)),

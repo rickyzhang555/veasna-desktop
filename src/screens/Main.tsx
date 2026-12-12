@@ -12,6 +12,8 @@ import { Chat } from "./Chat";
 import { AddContact } from "./AddContact";
 import { SettingsPage } from "./Settings";
 import { GroupPage } from "./GroupPage";
+import { DropOffer, QuickDrop } from "./QuickDrop";
+import type { Drop } from "../api";
 import { groupChat, groupPreview } from "../lib/group";
 
 type View =
@@ -20,6 +22,7 @@ type View =
   | { kind: "add" }
   | { kind: "group"; root?: string }
   | { kind: "settings" }
+  | { kind: "drop" }
   | { kind: "none" };
 
 export function Main(props: { status: Status; refreshStatus: () => void }) {
@@ -38,6 +41,8 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
   const [tick, setTick] = createSignal(0);
   const [announce, setAnnounce] = createSignal("");
   const [searching, setSearching] = createSignal(false);
+  // Contacts' drops waiting for the person's answer, oldest first.
+  const [offers, setOffers] = createSignal<Drop[]>([]);
 
   onMount(async () => {
     const stop = await api.onEvent((e) => {
@@ -48,7 +53,14 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
       if (e.kind === "request") setAnnounce(`${who} wants to chat with you.`);
       if (e.kind === "accepted") setAnnounce(`${who} accepted your request.`);
     });
-    onCleanup(stop);
+    const stopDrops = await api.onDrop((e) => {
+      if (e.kind === "offer" && e.drop) setOffers((o) => [...o, e.drop!]);
+      if (e.kind === "finished") setOffers((o) => o.filter((d) => d.id !== e.id));
+    });
+    onCleanup(() => {
+      stop();
+      stopDrops();
+    });
   });
 
   const addLoopback = async () => {
@@ -86,6 +98,9 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
             </button>
             <button class="icon" aria-label="Add a contact" title="Add a contact" onClick={() => setView({ kind: "add" })}>
               ＋
+            </button>
+            <button class="icon" aria-label="Quick Drop" title="Quick Drop: files to devices nearby" onClick={() => setView({ kind: "drop" })}>
+              ⇪
             </button>
             <button class="icon" aria-label="Settings" title="Settings" onClick={() => setView({ kind: "settings" })}>
               ⚙
@@ -190,6 +205,9 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
               }}
             />
           </Match>
+          <Match when={view().kind === "drop"}>
+            <QuickDrop contacts={contacts() ?? []} back={() => setView({ kind: "none" })} />
+          </Match>
           <Match when={view().kind === "settings"}>
             <SettingsPage status={props.status} tick={tick()} back={() => setView({ kind: "none" })} changed={props.refreshStatus} />
           </Match>
@@ -198,6 +216,15 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
       <div class="visually-hidden" aria-live="polite">
         {announce()}
       </div>
+      <Show when={offers()[0]} keyed>
+        {(d) => (
+          <DropOffer
+            drop={d}
+            who={contacts()?.find((c) => c.root_hex === d.root_hex)?.name}
+            close={() => setOffers((o) => o.filter((x) => x.id !== d.id))}
+          />
+        )}
+      </Show>
     </div>
   );
 }

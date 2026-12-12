@@ -6,6 +6,7 @@ import { humanSize, messageTime } from "../lib/format";
 import { Avatar } from "../ui/Avatar";
 import { Badges } from "../ui/Badges";
 import { StatusIcon, tickOf } from "../ui/StatusIcon";
+import { Recorder, VoicePlayer } from "../ui/Voice";
 import { Forward } from "./Forward";
 
 const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
@@ -27,6 +28,7 @@ export function Chat(props: {
   const [forwarding, setForwarding] = createSignal<Message | null>(null);
   // The message whose actions (reply, react, edit, delete) are open.
   const [actionsFor, setActionsFor] = createSignal<number | null>(null);
+  const [recording, setRecording] = createSignal(false);
   let list: HTMLOListElement | undefined;
   let box: HTMLTextAreaElement | undefined;
 
@@ -43,6 +45,7 @@ export function Chat(props: {
       setEditing(null);
       setError("");
       setForwarding(null);
+      setRecording(false);
     }),
   );
 
@@ -171,9 +174,9 @@ export function Chat(props: {
               <li class="msg" classList={{ out: m.outgoing }}>
                 <span class="visually-hidden">{m.outgoing ? "You:" : `${props.contact.name}:`}</span>
                 <Show when={byId(m.reply_to_id)}>
-                  {(q) => <div class="quote">{q().deleted ? "Message deleted" : q().text || q().file?.file_name}</div>}
+                  {(q) => <div class="quote">{q().deleted ? "Message deleted" : q().voice ? "Voice message" : q().text || q().file?.file_name}</div>}
                 </Show>
-                <Show when={m.deleted} fallback={<Body m={m} save={saveAs} loaded={toBottom} />}>
+                <Show when={m.deleted} fallback={<Body m={m} root={root()} save={saveAs} loaded={toBottom} changed={() => { refetch(); props.changed(); }} />}>
                   <em class="muted">Message deleted</em>
                 </Show>
                 <Show when={m.reactions.length > 0}>
@@ -252,6 +255,24 @@ export function Chat(props: {
             {error()}
           </p>
         </Show>
+        <Show when={recording()}>
+          <Recorder
+            send={(r) => {
+              const to = root();
+              setRecording(false);
+              void run(() => api.sendVoice(to, r.audioB64, r.mimeType, r.durationMs, r.levels));
+            }}
+            cancel={() => {
+              setRecording(false);
+              box?.focus();
+            }}
+            failed={(why) => {
+              setRecording(false);
+              setError(why);
+            }}
+          />
+        </Show>
+        <Show when={!recording()}>
         <form class="composer" onSubmit={send}>
           <button type="button" class="icon" aria-label="Send a file" title="Send a file" onClick={attach}>
             📎
@@ -271,16 +292,56 @@ export function Chat(props: {
               if (e.key === "Escape") { setReplyTo(null); setEditing(null); }
             }}
           />
-          <button type="submit" class="primary" disabled={!text().trim()}>
-            {editing() ? "Save" : "Send"}
-          </button>
+          <Show
+            when={text().trim() || editing()}
+            fallback={
+              <button
+                type="button"
+                class="icon"
+                aria-label="Record a voice message"
+                title="Record a voice message"
+                onClick={() => {
+                  setError("");
+                  setReplyTo(null);
+                  setRecording(true);
+                }}
+              >
+                🎤
+              </button>
+            }
+          >
+            <button type="submit" class="primary" disabled={!text().trim()}>
+              {editing() ? "Save" : "Send"}
+            </button>
+          </Show>
         </form>
+        </Show>
       </Show>
     </>
   );
 }
 
-function Body(props: { m: Message; save: (m: Message) => void; loaded: () => void }) {
+function Body(props: { m: Message; root: string; save: (m: Message) => void; loaded: () => void; changed: () => void }) {
+  return (
+    <Show when={props.m.voice} fallback={<FileBody m={props.m} save={props.save} loaded={props.loaded} />}>
+      {(v) => (
+        <VoicePlayer
+          duration={v().duration_ms}
+          waveform={v().waveform}
+          available={!!props.m.file?.available}
+          outgoing={props.m.outgoing}
+          listened={props.m.listened}
+          load={() => api.audio(props.m.id)}
+          played={() => {
+            api.markPlayed(props.root, props.m.id).then(props.changed, () => {});
+          }}
+        />
+      )}
+    </Show>
+  );
+}
+
+function FileBody(props: { m: Message; save: (m: Message) => void; loaded: () => void }) {
   const f = () => props.m.file;
   const [pic] = createResource(
     () => (f()?.available && f()?.mime_type.startsWith("image/") ? props.m.id : false),

@@ -182,6 +182,7 @@ fn window_in_front(app: &AppHandle) -> bool {
 /// What a notification says. `text`: the person allowed message text in notifications.
 fn alert_text(name: &str, m: &Message, text: bool) -> (String, String) {
     let body = match (&m.file, text) {
+        (Some(_), _) if m.voice.is_some() => "Voice message".to_string(),
         (Some(f), true) => format!("Sent a file: {}", f.file_name),
         (Some(_), false) => "Sent a file".to_string(),
         (None, true) => m.text.chars().take(200).collect(),
@@ -887,6 +888,75 @@ async fn picture(state: State<'_, App>, message_id: i64) -> Res<Option<String>> 
     )))
 }
 
+/// Sends a voice message recorded in the window. `audio_b64`: the recording; `levels`: loudness
+/// measured while recording, which the engine turns into the waveform (PROTOCOL §5.1).
+#[tauri::command]
+async fn send_voice(
+    state: State<'_, App>,
+    root_hex: String,
+    audio_b64: String,
+    mime_type: String,
+    duration_ms: u64,
+    levels: Vec<f32>,
+) -> Res<Message> {
+    use base64::Engine;
+    if audio_b64.len() as u64 > MAX_FILE / 3 * 4 + 4 {
+        return Err("That recording is too long to send.".into());
+    }
+    let bytes = zeroize::Zeroizing::new(
+        base64::engine::general_purpose::STANDARD
+            .decode(audio_b64.as_bytes())
+            .map_err(|_| "The recording couldn't be read.".to_string())?,
+    );
+    if duration_ms < 1_000 {
+        return Err("Record a little longer: a voice message needs at least 1 second.".into());
+    }
+    // Only the audio type itself, never anything the webview adds that we don't know.
+    let mime = match mime_type.split(';').next().unwrap_or("").trim() {
+        m @ ("audio/mp4" | "audio/webm" | "audio/ogg" | "audio/aac" | "audio/mpeg" | "audio/wav") => {
+            m.to_string()
+        }
+        _ => return Err("This recording format can't be sent.".into()),
+    };
+    let wave = veasna_core::resample_waveform(&levels);
+    let node = state.node().await?;
+    let m = node
+        .core()
+        .send_voice(&root_of(&root_hex)?, &bytes, &mime, duration_ms, &wave, now())
+        .map_err(plain)?;
+    node.kick();
+    Ok(m)
+}
+
+/// A voice message or other audio file, as a data URL for the player (up to 16 MB).
+#[tauri::command]
+async fn audio(state: State<'_, App>, message_id: i64) -> Res<Option<String>> {
+    let node = state.node().await?;
+    let c = node.core();
+    let Some(m) = c.message(message_id).map_err(plain)? else {
+        return Ok(None);
+    };
+    let Some(f) = m.file else { return Ok(None) };
+    if !f.available || f.size > 16 * 1024 * 1024 || !f.mime_type.starts_with("audio/") {
+        return Ok(None);
+    }
+    let bytes = c.file_bytes(message_id).map_err(plain)?;
+    use base64::Engine;
+    let mime: String =
+        f.mime_type.chars().filter(|c| c.is_ascii_alphanumeric() || "/-+.".contains(*c)).collect();
+    Ok(Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&*bytes))))
+}
+
+/// Call when a contact's voice message starts playing (PROTOCOL §5.1).
+#[tauri::command]
+async fn mark_played(state: State<'_, App>, root_hex: String, message_id: i64) -> Res<()> {
+    let node = state.node().await?;
+    if node.core().mark_played(&root_of(&root_hex)?, message_id, now()).map_err(plain)? {
+        node.kick();
+    }
+    Ok(())
+}
+
 /// Marks a chat read while it is on screen and the window is visible: the contact's app shows
 /// ✓✓ on their messages (PROTOCOL §4.5).
 #[tauri::command]
@@ -912,14 +982,22 @@ async fn forward(state: State<'_, App>, message_id: i64, to: Vec<String>) -> Res
     }
     let file = match &m.file {
         Some(f) if !f.available => return Err("The file hasn't arrived yet, so it can't be sent on.".into()),
-        Some(f) => Some((c.file_bytes(message_id).map_err(plain)?, f.file_name.clone(), f.mime_type.clone())),
+        Some(f) => Some((
+            c.file_bytes(message_id).map_err(plain)?,
+            f.file_name.clone(),
+            f.mime_type.clone(),
+            m.voice.clone(),
+        )),
         None => None,
     };
     let mut sent = 0;
     for r in &to {
         let root = root_of(r)?;
         match &file {
-            Some((bytes, name, mime)) => c.send_file(&root, bytes, name, mime, now()).map_err(plain)?,
+            Some((bytes, _, mime, Some(v))) => {
+                c.send_voice(&root, bytes, mime, v.duration_ms, &v.waveform, now()).map_err(plain)?
+            }
+            Some((bytes, name, mime, None)) => c.send_file(&root, bytes, name, mime, now()).map_err(plain)?,
             None => c.send_text(&root, &m.text, None, now()).map_err(plain)?,
         };
         sent += 1;
@@ -1333,6 +1411,9 @@ pub fn run() {
             send_file,
             save_file,
             picture,
+            send_voice,
+            audio,
+            mark_played,
             mark_read,
             forward,
             person,
@@ -1377,6 +1458,8 @@ mod tests {
             read: false,
             reactions: Vec::new(),
             file: None,
+            voice: None,
+            listened: false,
         };
         assert_eq!(alert_text("Dara", &m, false), ("Dara".into(), "New message".into()));
         assert_eq!(alert_text("Dara", &m, true).1, "the secret plan");
@@ -1390,6 +1473,8 @@ mod tests {
         });
         assert_eq!(alert_text("Dara", &m, false).1, "Sent a file");
         assert_eq!(alert_text("Dara", &m, true).1, "Sent a file: plan.pdf");
+        m.voice = Some(veasna_core::VoiceInfo { duration_ms: 3_000, waveform: vec![0; 100] });
+        assert_eq!(alert_text("Dara", &m, true).1, "Voice message");
     }
 
     #[test]

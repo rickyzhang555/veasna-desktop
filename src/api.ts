@@ -35,6 +35,10 @@ export interface Message {
   /** [emoji, sender root hex] */
   reactions: [string, string][];
   file: FileInfo | null;
+  /** A voice message: its file is the recording (PROTOCOL §5.1). */
+  voice: { duration_ms: number; waveform: number[] } | null;
+  /** Played: by the contact (our message) or by us on any device (theirs). */
+  listened: boolean;
 }
 
 export interface Contact {
@@ -264,6 +268,13 @@ export const api = {
   sendFile: (rootHex: string, path: string) => invoke<Message>("send_file", { rootHex, path }),
   saveFile: (messageId: number, path: string) => invoke<void>("save_file", { messageId, path }),
   picture: (messageId: number) => invoke<string | null>("picture", { messageId }),
+  /** `levels`: loudness measured while recording; the engine makes the waveform. */
+  sendVoice: (rootHex: string, audioB64: string, mimeType: string, durationMs: number, levels: number[]) =>
+    invoke<Message>("send_voice", { rootHex, audioB64, mimeType, durationMs, levels }),
+  /** A voice message or audio file as a data URL, once it is here. */
+  audio: (messageId: number) => invoke<string | null>("audio", { messageId }),
+  /** Call when a contact's voice message starts playing. */
+  markPlayed: (rootHex: string, messageId: number) => invoke<void>("mark_played", { rootHex, messageId }),
   /** Call while the chat is on screen and the window visible. */
   markRead: (rootHex: string) => invoke<void>("mark_read", { rootHex }),
   /** Sends a message (its text or file) on to these contacts. Returns how many got it. */

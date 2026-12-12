@@ -6,6 +6,7 @@ import { grouped } from "../lib/format";
 import { Avatar } from "../ui/Avatar";
 import { Badges } from "../ui/Badges";
 import { EndorseSection, NameCertLine } from "./Reputation";
+import { pqLine } from "../lib/pq";
 
 export function Profile(props: { root: string; tick: number; back: () => void; changed: () => void }) {
   // The stored view at once, then the relay's latest.
@@ -71,6 +72,13 @@ export function Profile(props: { root: string; tick: number; back: () => void; c
               on a call. If they match, nobody is in between.
             </p>
             <p class="mono">{grouped(person()!.safety_number)}</p>
+            <Show when={pqLine(person()!.pq_status, person()!.name)}>
+              {(l) => (
+                <p class="pq-line">
+                  <strong>{l().title}.</strong> {l().text}
+                </p>
+              )}
+            </Show>
           </section>
           <section class="section" aria-labelledby="block-title">
             <h3 id="block-title">Block</h3>

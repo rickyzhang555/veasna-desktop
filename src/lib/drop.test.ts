@@ -35,7 +35,7 @@ describe("Quick Drop words", () => {
     expect(dropState(drop({ state: "done", incoming: false }))).toBe("Sent");
   });
   it("says where a drop was saved", () => {
-    expect(savedIn(["/Users/a/Downloads/Q/x.txt", "/Users/a/Downloads/Q/Trip"])).toBe("/Users/a/Downloads/Q");
+    expect(savedIn(["/data/Downloads/Q/x.txt", "/data/Downloads/Q/Trip"])).toBe("/data/Downloads/Q");
     expect(savedIn(["C:\\Users\\a\\Q\\x.txt"])).toBe("C:\\Users\\a\\Q");
   });
   it("counts percent", () => {

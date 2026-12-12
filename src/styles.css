@@ -356,6 +356,17 @@ button.large {
 .sidebar h1 {
   font-size: 1.2rem;
   margin: 0;
+  white-space: nowrap;
+}
+
+/* Four buttons beside the name: a little tighter, still well over the 24 px target size. */
+.sidebar header .row {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.sidebar header button.icon {
+  min-width: 40px;
 }
 
 .list {
@@ -1374,4 +1385,11 @@ label.check.pick:hover {
 /* Group page: room between the form and Leave. */
 .page form + .section {
   margin-top: 24px;
+}
+
+.drop-progress {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  margin-top: 4px;
 }

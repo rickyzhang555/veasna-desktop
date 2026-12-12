@@ -23,6 +23,8 @@ pub struct Settings {
     pub notify_text: bool,
     /// What devices linked from here are called, by signing key (hex). Only shown here.
     pub device_names: std::collections::BTreeMap<String, String>,
+    /// Where Quick Drops from own devices and contacts are saved. Empty: Downloads.
+    pub drop_folder: String,
 }
 
 impl Default for Settings {
@@ -35,6 +37,7 @@ impl Default for Settings {
             notify: true,
             notify_text: false,
             device_names: Default::default(),
+            drop_folder: String::new(),
         }
     }
 }

@@ -1,6 +1,7 @@
 // The engine's commands (src-tauri/src/lib.rs). The window only renders what they return.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { PqStatus } from "./lib/pq";
 
 export type ContactState = "requested_out" | "requested_in" | "approved" | "blocked";
 
@@ -129,6 +130,9 @@ export interface Person {
   avatar_ready: boolean;
   reputation: Reputation | null;
   profile_updated_ms: number;
+  /** Quantum-safe key wraps to their devices (PROTOCOL §2.4); empty for yourself. */
+  pq_status: PqStatus;
+  pq_devices: number;
 }
 
 export interface Status {

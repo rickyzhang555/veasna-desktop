@@ -14,7 +14,7 @@ export function Forward(props: { message: Message; contacts: Contact[]; close: (
 
   const people = () =>
     props.contacts
-      .filter((c) => c.state === "approved")
+      .filter((c) => c.state === "approved" && !c.group?.left)
       .filter((c) => c.name.toLowerCase().includes(filter().trim().toLowerCase()));
   const toggle = (root: string) =>
     setPicked((p) => (p.includes(root) ? p.filter((r) => r !== root) : [...p, root]));

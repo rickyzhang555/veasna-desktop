@@ -40,7 +40,35 @@ export interface Message {
   voice: { duration_ms: number; waveform: number[] } | null;
   /** Played: by the contact (our message) or by us on any device (theirs). */
   listened: boolean;
+  /** Who sent it; in a group, any member. */
+  sender_hex: string;
+  /** The name the sender put on it (for group members who aren't your contacts). */
+  sender_name: string;
 }
+
+export interface GroupMember {
+  root_hex: string;
+  name: string;
+  me: boolean;
+  /** One of your contacts. */
+  contact: boolean;
+}
+
+/** A group chat (PROTOCOL §4.8). Its uid_hex stands wherever a chat takes a contact's root. */
+export interface Group {
+  uid_hex: string;
+  title: string;
+  epoch: number;
+  members: GroupMember[];
+  /** You left: the history stays, nothing is sent or received. */
+  left: boolean;
+  last: Message | null;
+  unread: number;
+  updated_ms: number;
+}
+
+/** The most people in a group, you included. */
+export const MAX_GROUP = 50;
 
 export interface Contact {
   root_hex: string;
@@ -56,6 +84,8 @@ export interface Contact {
   /** Honour badge bits (see lib/badges.ts). */
   badges: number;
   last: Message | null;
+  /** Set when this chat is a group: the list shows groups and contacts together. */
+  group?: Group;
 }
 
 export interface Reputation {
@@ -214,6 +244,7 @@ export interface CoreEvent {
     | "badges"
     | "refresh"
     | "devices"
+    | "group"
     | "paired"
     | "pair_failed";
   contact_hex: string;
@@ -281,6 +312,12 @@ export const api = {
   markPlayed: (rootHex: string, messageId: number) => invoke<void>("mark_played", { rootHex, messageId }),
   /** Call while the chat is on screen and the window visible. */
   markRead: (rootHex: string) => invoke<void>("mark_read", { rootHex }),
+  groups: () => invoke<Group[]>("groups"),
+  createGroup: (title: string, members: string[]) => invoke<Group>("create_group", { title, members }),
+  /** Renames a group and/or sets who is in it (null leaves that part as it is). */
+  updateGroup: (uidHex: string, title: string | null, members: string[] | null) =>
+    invoke<Group>("update_group", { uidHex, title, members }),
+  leaveGroup: (uidHex: string) => invoke<void>("leave_group", { uidHex }),
   /** Sends a message (its text or file) on to these contacts. Returns how many got it. */
   forward: (messageId: number, to: string[]) => invoke<number>("forward", { messageId, to }),
   /** A contact's profile view; an empty root means yourself. */

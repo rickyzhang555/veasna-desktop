@@ -207,11 +207,24 @@ async fn alert(app: &AppHandle, ev: &Event) {
         let Some(n) = node.as_ref() else { return };
         let core = n.core();
         let contacts = core.contacts().unwrap_or_default();
+        let groups = core.groups().unwrap_or_default();
         let unread: u32 =
-            contacts.iter().filter(|c| c.state == ContactState::Approved).map(|c| c.unread).sum();
+            contacts.iter().filter(|c| c.state == ContactState::Approved).map(|c| c.unread).sum::<u32>()
+                + groups.iter().filter(|g| !g.left).map(|g| g.unread).sum::<u32>();
         let note = match ev {
             Event::MessageAdded { contact_hex, message_id } => {
                 core.message(*message_id).ok().flatten().filter(|m| !m.outgoing && !m.deleted).and_then(|m| {
+                    if let Some(g) = groups.iter().find(|g| &g.uid_hex == contact_hex && !g.left) {
+                        // "Ana in Trip": the sender's name, then the group's.
+                        let who = g
+                            .members
+                            .iter()
+                            .find(|p| p.root_hex == m.sender_hex)
+                            .map(|p| p.name.clone())
+                            .filter(|n| !n.is_empty())
+                            .unwrap_or_else(|| "Someone".into());
+                        return Some(alert_text(&format!("{who} in {}", g.title), &m, settings.notify_text));
+                    }
                     let c = contacts
                         .iter()
                         .find(|c| &c.root_hex == contact_hex && c.state == ContactState::Approved)?;
@@ -250,6 +263,7 @@ impl UiEvent {
             Event::BadgesChanged { root_hex } => ("badges", root_hex, 0),
             Event::ContactsChanged | Event::HistoryAdded { .. } => ("refresh", String::new(), 0),
             Event::DevicesChanged { root_hex } => ("devices", root_hex, 0),
+            Event::GroupChanged { group_hex } => ("group", group_hex, 0),
             Event::Duplicate | Event::Ignored | Event::RelaysChanged => return None,
         };
         Some(Self { kind, contact_hex, id })
@@ -415,6 +429,61 @@ async fn contacts(state: State<'_, App>) -> Res<Vec<ContactView>> {
         out.push(ContactView { contact, last });
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Groups (PROTOCOL §4.8). A group's id stands wherever a chat takes a contact's root.
+
+/// Groups this account is or was in.
+#[tauri::command]
+async fn groups(state: State<'_, App>) -> Res<Vec<veasna_core::Group>> {
+    let node = state.node().await?;
+    node.core().groups().map_err(plain)
+}
+
+/// Starts a group with approved contacts: 50 people at most, you included.
+#[tauri::command]
+async fn create_group(state: State<'_, App>, title: String, members: Vec<String>) -> Res<veasna_core::Group> {
+    let node = state.node().await?;
+    let roots = members.iter().map(|m| root_of(m)).collect::<Res<Vec<_>>>()?;
+    let g = node.core().create_group(&title, &roots, now()).map_err(group_error)?;
+    node.kick();
+    Ok(g)
+}
+
+/// Renames a group and/or sets who is in it. Everyone left in gets a new key.
+#[tauri::command]
+async fn update_group(
+    state: State<'_, App>,
+    uid_hex: String,
+    title: Option<String>,
+    members: Option<Vec<String>>,
+) -> Res<veasna_core::Group> {
+    let node = state.node().await?;
+    let roots = members.map(|m| m.iter().map(|r| root_of(r)).collect::<Res<Vec<_>>>()).transpose()?;
+    let g = node
+        .core()
+        .update_group(&root_of(&uid_hex)?, title.as_deref(), roots.as_deref(), now())
+        .map_err(group_error)?;
+    node.kick();
+    Ok(g)
+}
+
+/// Leaves a group. The history stays on this computer.
+#[tauri::command]
+async fn leave_group(state: State<'_, App>, uid_hex: String) -> Res<()> {
+    let node = state.node().await?;
+    node.core().leave_group(&root_of(&uid_hex)?, now()).map_err(plain)?;
+    node.kick();
+    Ok(())
+}
+
+fn group_error(e: veasna_core::Error) -> String {
+    match e {
+        veasna_core::Error::NotAContact => "Only your contacts can be added to a group.".into(),
+        veasna_core::Error::Invalid(m) if !m.is_empty() => format!("{}{}.", m[..1].to_uppercase(), &m[1..]),
+        e => plain(e),
+    }
 }
 
 /// How this computer is connected, for the status line. `None` while the account is closed.
@@ -1365,6 +1434,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             status,
+            groups,
+            create_group,
+            update_group,
+            leave_group,
             unblock_contact,
             search,
             endorse_state,
@@ -1460,6 +1533,8 @@ mod tests {
             file: None,
             voice: None,
             listened: false,
+            sender_hex: String::new(),
+            sender_name: String::new(),
         };
         assert_eq!(alert_text("Dara", &m, false), ("Dara".into(), "New message".into()));
         assert_eq!(alert_text("Dara", &m, true).1, "the secret plan");

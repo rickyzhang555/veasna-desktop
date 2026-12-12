@@ -8,6 +8,7 @@ import { Badges } from "../ui/Badges";
 import { StatusIcon, tickOf } from "../ui/StatusIcon";
 import { Recorder, VoicePlayer } from "../ui/Voice";
 import { Forward } from "./Forward";
+import { memberLine, senderName } from "../lib/group";
 
 const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
 
@@ -20,6 +21,12 @@ export function Chat(props: {
   openProfile: () => void;
 }) {
   const root = () => props.contact.root_hex;
+  const group = () => props.contact.group;
+  /** Who wrote a message, for the line above it and screen readers. */
+  const from = (m: Message) => {
+    const g = group();
+    return g ? senderName(g, m) : m.outgoing ? "You" : props.contact.name;
+  };
   const [messages, { refetch }] = createResource(root, (r) => api.messages(r));
   const [text, setText] = createSignal("");
   const [replyTo, setReplyTo] = createSignal<Message | null>(null);
@@ -121,16 +128,19 @@ export function Chat(props: {
           <button class="icon" aria-label="Back to chats" onClick={() => props.back()}>
             ←
           </button>
-          <button class="who" onClick={() => props.openProfile()} title="View profile">
+          <button class="who" onClick={() => props.openProfile()} title={group() ? "Group name and people" : "View profile"}>
             <Avatar root={root()} sha={props.contact.avatar} name={props.contact.name} tick={props.tick} />
             <span class="who-text">
               <h2>{props.contact.name || "Unnamed"}</h2>
-              <span class="visually-hidden">View profile</span>
+              <Show when={group()}>{(g) => <span class="muted who-sub">{memberLine(g())}</span>}</Show>
+              <span class="visually-hidden">{group() ? "Group name and people" : "View profile"}</span>
             </span>
           </button>
-          <Badges bits={props.contact.badges} />
+          <Show when={!group()}>
+            <Badges bits={props.contact.badges} />
+          </Show>
         </div>
-        <button onClick={() => props.openProfile()}>Profile</button>
+        <button onClick={() => props.openProfile()}>{group() ? "Group" : "Profile"}</button>
       </header>
 
       <Show when={props.contact.state === "requested_in"}>
@@ -165,14 +175,16 @@ export function Chat(props: {
       </Show>
 
       <Show when={props.contact.state === "approved"}>
-        <ol class="messages" ref={list} aria-label={`Messages with ${props.contact.name}`} aria-live="polite">
+        <ol class="messages" ref={list} aria-label={group() ? `Messages in ${props.contact.name}` : `Messages with ${props.contact.name}`} aria-live="polite">
           <Show when={messages()?.length === 0}>
             <li class="empty muted">No messages yet. Say hello.</li>
           </Show>
           <For each={messages()}>
             {(m) => (
               <li class="msg" classList={{ out: m.outgoing }}>
-                <span class="visually-hidden">{m.outgoing ? "You:" : `${props.contact.name}:`}</span>
+                <Show when={group() && !m.outgoing} fallback={<span class="visually-hidden">{from(m)}:</span>}>
+                  <div class="sender">{from(m)}</div>
+                </Show>
                 <Show when={byId(m.reply_to_id)}>
                   {(q) => <div class="quote">{q().deleted ? "Message deleted" : q().voice ? "Voice message" : q().text || q().file?.file_name}</div>}
                 </Show>
@@ -272,7 +284,10 @@ export function Chat(props: {
             }}
           />
         </Show>
-        <Show when={!recording()}>
+        <Show when={group()?.left}>
+          <p class="muted status-line">You left this group, so you can't write here.</p>
+        </Show>
+        <Show when={!recording() && !group()?.left}>
         <form class="composer" onSubmit={send}>
           <button type="button" class="icon" aria-label="Send a file" title="Send a file" onClick={attach}>
             📎

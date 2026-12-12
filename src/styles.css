@@ -681,6 +681,18 @@ input.code-input {
   margin-top: 2px;
 }
 
+.msg .sender {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--brand);
+  margin-bottom: 2px;
+}
+
+.who-sub {
+  display: block;
+  font-size: 0.85rem;
+}
+
 .msg .quote {
   border-left: 3px solid var(--brand);
   padding-left: 8px;
@@ -1357,4 +1369,9 @@ label.check.pick:hover {
 .dir-row .dir-ask {
   flex: 0 1 14rem;
   font-size: 0.9rem;
+}
+
+/* Group page: room between the form and Leave. */
+.page form + .section {
+  margin-top: 24px;
 }

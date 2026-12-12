@@ -11,16 +11,26 @@ import { ConnectionStatus } from "./ConnectionStatus";
 import { Chat } from "./Chat";
 import { AddContact } from "./AddContact";
 import { SettingsPage } from "./Settings";
+import { GroupPage } from "./GroupPage";
+import { groupChat, groupPreview } from "../lib/group";
 
 type View =
   | { kind: "chat"; root: string }
   | { kind: "profile"; root: string }
   | { kind: "add" }
+  | { kind: "group"; root?: string }
   | { kind: "settings" }
   | { kind: "none" };
 
 export function Main(props: { status: Status; refreshStatus: () => void }) {
-  const [contacts, { refetch }] = createResource(api.contacts);
+  const [people, { refetch: refetchPeople }] = createResource(api.contacts);
+  const [groups, { refetch: refetchGroups }] = createResource(api.groups);
+  const refetch = () => {
+    refetchPeople();
+    refetchGroups();
+  };
+  // Contacts and groups together: a group is a chat whose root is its id.
+  const contacts = () => (people() ? [...people()!, ...(groups() ?? []).map(groupChat)] : undefined);
   const [loopback, { refetch: refetchLoopback }] = createResource(api.loopbackState);
   const [hideLoopback, setHideLoopback] = createSignal(localStorage.getItem("hide-loopback") === "1");
   const [loopbackError, setLoopbackError] = createSignal("");
@@ -71,6 +81,9 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
         <header>
           <h1>Veasna Lite</h1>
           <div class="row">
+            <button class="icon" aria-label="New group" title="New group" onClick={() => setView({ kind: "group" })}>
+              👥
+            </button>
             <button class="icon" aria-label="Add a contact" title="Add a contact" onClick={() => setView({ kind: "add" })}>
               ＋
             </button>
@@ -107,7 +120,7 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
         <Search contacts={contacts() ?? []} tick={tick()} open={(r) => setView({ kind: "chat", root: r })} searching={setSearching} />
         <div class="list" role="presentation" hidden={searching()}>
           <Group title="Wants to chat" tick={tick()} items={byState("requested_in")} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={(c) => c.note || "New contact request"} />
-          <Group title="Chats" tick={tick()} items={sorted()} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={(c) => preview(c.last)} time />
+          <Group title="Chats" tick={tick()} items={sorted()} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={(c) => (c.group ? groupPreview(c.group, preview(c.last)) : preview(c.last))} time />
           <Group title="Waiting for them to accept" tick={tick()} items={byState("requested_out")} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={() => "Request sent"} />
           <Show when={contacts() && contacts()!.length === 0}>
             <div class="empty">
@@ -118,9 +131,9 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
               </button>
             </div>
           </Show>
-          <Show when={contacts.error}>
+          <Show when={people.error}>
             <p class="error" role="alert">
-              {errorText(contacts.error)}
+              {errorText(people.error)}
             </p>
           </Show>
         </div>
@@ -136,7 +149,9 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
                 tick={tick()}
                 back={() => setView({ kind: "none" })}
                 changed={() => refetch()}
-                openProfile={() => setView({ kind: "profile", root: c().root_hex })}
+                openProfile={() =>
+                  setView(c().group ? { kind: "group", root: c().root_hex } : { kind: "profile", root: c().root_hex })
+                }
               />
             )}
           </Match>
@@ -149,6 +164,22 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
                 changed={() => refetch()}
               />
             )}
+          </Match>
+          <Match when={view().kind === "group" && view()}>
+            {(v) => {
+              const root = (v() as { root?: string }).root;
+              return (
+                <GroupPage
+                  group={root ? groups()?.find((g) => g.uid_hex === root) : undefined}
+                  contacts={contacts() ?? []}
+                  back={() => setView(root ? { kind: "chat", root } : { kind: "none" })}
+                  done={(uid) => {
+                    refetch();
+                    setView({ kind: "chat", root: uid });
+                  }}
+                />
+              );
+            }}
           </Match>
           <Match when={view().kind === "add"}>
             <AddContact

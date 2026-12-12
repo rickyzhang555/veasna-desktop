@@ -81,6 +81,32 @@ export interface Standing {
   may_pick: string;
 }
 
+/** A @@name certificate held here. */
+export interface NameCert {
+  name: string;
+  /** Relays and members who vouch for it, besides the relay that issued it. */
+  witnesses: number;
+  /** The name may be shown. */
+  shown: boolean;
+}
+
+/** One person in the member directory. */
+export interface DirEntry {
+  root_hex: string;
+  /** Without the @@. */
+  name: string;
+  level: number;
+  level_name: string;
+  display: string;
+  thumb_sha: string;
+  in_contacts: boolean;
+}
+
+export interface DirSettings {
+  by_display: boolean;
+  photo: boolean;
+}
+
 export interface ReceivedEndorsement {
   root_hex: string;
   name: string;
@@ -258,6 +284,18 @@ export const api = {
   nameProblem: (name: string, level: number) => invoke<string>("name_problem", { name, level }),
   /** Asks for your @@name. Returns it. */
   pickName: (name: string) => invoke<string>("pick_name", { name }),
+  /** A @@name certificate held here; an empty root means yours. */
+  nameCert: (rootHex: string) => invoke<NameCert | null>("name_cert", { rootHex }),
+  /** Saves a @@name certificate and its witnesses as a .veasna-cert file. */
+  saveNameCert: (rootHex: string, path: string) => invoke<void>("save_name_cert", { rootHex, path }),
+  /** Searches the member directory. */
+  dirSearch: (q: string) => invoke<DirEntry[]>("dir_search", { q }),
+  /** A directory picture as a data URL. */
+  dirThumb: (sha: string) => invoke<string | null>("dir_thumb", { sha }),
+  dirSettings: () => invoke<DirSettings>("dir_settings"),
+  /** How you appear in the member directory. */
+  setDirProfile: (byDisplay: boolean, photo: boolean) =>
+    invoke<DirSettings>("set_dir_profile", { byDisplay, photo }),
   /** A picture as a data URL, if it is on this computer; an empty root means yours. */
   avatar: (rootHex: string) => invoke<string | null>("avatar", { rootHex }),
   /** `picture`: a file path to use, or "" to keep the current one. */

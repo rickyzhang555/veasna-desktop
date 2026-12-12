@@ -4,12 +4,14 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, errorText } from "../api";
 import { codeComplete, contactLinkIn, countdown, formatCode } from "../lib/code";
 import { CameraScanner } from "./CameraScanner";
+import { DirectoryPanel } from "./Reputation";
 
-type Tab = "code" | "qr" | "link";
+type Tab = "code" | "qr" | "link" | "dir";
 const TABS: { id: Tab; label: string }[] = [
   { id: "code", label: "Pairing code" },
   { id: "qr", label: "QR code" },
   { id: "link", label: "Contact link" },
+  { id: "dir", label: "Directory" },
 ];
 
 export function AddContact(props: { back: () => void; added: (root: string) => void }) {
@@ -73,6 +75,9 @@ export function AddContact(props: { back: () => void; added: (root: string) => v
             </Match>
             <Match when={tab() === "link"}>
               <LinkPanel initial={scanned()} added={props.added} />
+            </Match>
+            <Match when={tab() === "dir"}>
+              <DirectoryPanel open={props.added} />
             </Match>
           </Switch>
         </section>

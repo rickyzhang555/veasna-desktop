@@ -3,7 +3,7 @@ import { createResource, createSignal, onMount, Show, untrack } from "solid-js";
 import { api, errorText, type Person, type Settings, type Status } from "../api";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Card } from "./Profile";
-import { StandingSection } from "./Reputation";
+import { DirectorySection, StandingSection } from "./Reputation";
 import { Backup } from "./Onboarding";
 import { DevicesSection } from "./Devices";
 import { BlockedSection } from "./Blocked";
@@ -218,6 +218,7 @@ function You(props: { tick: number; changed: () => void }) {
         <>
           <Card p={p()} tick={props.tick} checking={checking()} />
           <StandingSection tick={props.tick} changed={props.changed} />
+          <DirectorySection hasPicture={!!p().avatar} />
           <form class="section" onSubmit={save} aria-labelledby="edit-title">
             <h3 id="edit-title">Your name and picture</h3>
             <div class="field">

@@ -1204,3 +1204,42 @@ label.check.pick:hover {
 .list[hidden] {
   display: none;
 }
+
+/* Name certificates and the member directory (PROTOCOL §2.7) */
+.cert-line {
+  margin-bottom: var(--space);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space);
+}
+
+.cert-line p {
+  flex: 1 1 16rem;
+  margin: 0;
+}
+
+.dir-list {
+  list-style: none;
+  margin: var(--space) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space);
+}
+
+.dir-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+}
+
+.dir-row .text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+
+.dir-row .dir-ask {
+  flex: 0 1 14rem;
+  font-size: 0.9rem;
+}

@@ -95,6 +95,7 @@ fn net_config(data: &Path) -> Res<NetConfig> {
         mailboxes: s.mailbox_addrs(),
         device_name: format!("Veasna Lite on {}", settings::os_name()),
         relay_list_urls: relay_list_urls(),
+        lease_rank: Some(2),
     })
 }
 
@@ -1050,6 +1051,121 @@ async fn pick_name(state: State<'_, App>, name: String) -> Res<String> {
     node.pick_name(&name).await.map_err(rep_error)
 }
 
+/// A `@@name` certificate and how many vouch for it.
+#[derive(Serialize)]
+struct NameCertView {
+    name: String,
+    /// Witnesses besides the registrar.
+    witnesses: u32,
+    /// The name may be shown.
+    shown: bool,
+}
+
+/// A person's `@@name` certificate (yours with an empty `root_hex`), if it is here.
+#[tauri::command]
+async fn name_cert(state: State<'_, App>, root_hex: String) -> Res<Option<NameCertView>> {
+    let node = state.node().await?;
+    let c = node.core();
+    let root = if root_hex.is_empty() { c.root() } else { root_of(&root_hex)? };
+    Ok(c.name_view(&root).map_err(plain)?.map(|v| NameCertView {
+        name: v.cert.name.clone(),
+        witnesses: v.witnesses.iter().filter(|w| w.witness != v.cert.registrar).count() as u32,
+        shown: v.shown(),
+    }))
+}
+
+/// Saves a `@@name` certificate with its witnesses as a `.veasna-cert` file.
+#[tauri::command]
+async fn save_name_cert(state: State<'_, App>, root_hex: String, path: String) -> Res<()> {
+    let file = {
+        let node = state.node().await?;
+        let c = node.core();
+        let root = if root_hex.is_empty() { c.root() } else { root_of(&root_hex)? };
+        c.name_view(&root).map_err(plain)?.ok_or("There is no name certificate here yet.")?.file()
+    };
+    std::fs::write(&path, file).map_err(|_| "Couldn't save the file there. Pick another folder.".to_string())
+}
+
+/// One person found in the member directory.
+#[derive(Serialize)]
+struct DirEntryView {
+    root_hex: String,
+    name: String,
+    level: u8,
+    level_name: String,
+    display: String,
+    thumb_sha: String,
+    in_contacts: bool,
+}
+
+/// Searches the member directory: an exact `@@name`, or a name or display name of 3 characters
+/// or more (from Trusted).
+#[tauri::command]
+async fn dir_search(state: State<'_, App>, q: String) -> Res<Vec<DirEntryView>> {
+    let node = state.node().await?;
+    let found = node.dir_search(&q).await.map_err(rep_error)?;
+    let c = node.core();
+    Ok(found
+        .into_iter()
+        .map(|e| {
+            let in_contacts = root_of(&e.root).ok().is_some_and(|r| c.is_approved(&r).unwrap_or(false));
+            DirEntryView {
+                name: e.name.trim_start_matches("@@").to_string(),
+                level_name: veasna_proto::rep::level_name(e.level).into(),
+                level: e.level,
+                display: e.display,
+                thumb_sha: e.thumb,
+                root_hex: e.root,
+                in_contacts,
+            }
+        })
+        .collect())
+}
+
+/// A directory picture as a data URL.
+#[tauri::command]
+async fn dir_thumb(state: State<'_, App>, sha: String) -> Res<Option<String>> {
+    if sha.is_empty() {
+        return Ok(None);
+    }
+    let node = state.node().await?;
+    let Ok(bytes) = node.dir_thumb(&sha).await else { return Ok(None) };
+    use base64::Engine;
+    Ok(Some(format!("data:image/webp;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))))
+}
+
+#[tauri::command]
+async fn dir_settings(state: State<'_, App>) -> Res<veasna_core::DirSettings> {
+    let node = state.node().await?;
+    node.core().dir_settings().map_err(plain)
+}
+
+/// How you appear in the member directory. `photo`: show your profile picture there, as a
+/// 128 × 128 WebP with no metadata.
+#[tauri::command]
+async fn set_dir_profile(
+    state: State<'_, App>,
+    by_display: bool,
+    photo: bool,
+) -> Res<veasna_core::DirSettings> {
+    let node = state.node().await?;
+    let thumb = if photo {
+        let c = node.core();
+        let (_, bytes) = c.avatar(&c.root()).map_err(plain)?.ok_or("Add a profile picture first.")?;
+        avatar::thumb_webp(&bytes)?
+    } else {
+        Vec::new()
+    };
+    let s = node.core().set_dir_profile(by_display, Some(thumb), now()).map_err(plain)?;
+    let n = node.clone();
+    tokio::spawn(async move {
+        if let Err(e) = n.rep_upkeep(false).await {
+            tracing::debug!("directory profile: {e}");
+        }
+    });
+    Ok(s)
+}
+
 /// A person's picture as a data URL (yours with an empty `root_hex`), if it is here.
 #[tauri::command]
 async fn avatar(state: State<'_, App>, root_hex: String) -> Res<Option<String>> {
@@ -1179,6 +1295,12 @@ pub fn run() {
             endorsements,
             name_problem,
             pick_name,
+            name_cert,
+            save_name_cert,
+            dir_search,
+            dir_thumb,
+            dir_settings,
+            set_dir_profile,
             own_devices,
             link_join,
             link_approve,

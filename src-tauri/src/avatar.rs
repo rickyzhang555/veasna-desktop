@@ -39,6 +39,40 @@ pub fn square_jpeg(input: &[u8]) -> Result<Vec<u8>, String> {
     Err("Could not make that picture small enough. Try another one.".into())
 }
 
+/// Side of the public directory picture (PROTOCOL §2.7.5).
+pub const THUMB_SIDE: u32 = 128;
+
+/// A 128 × 128 WebP of a picture for the member directory, at most 16 KiB. WebP here is
+/// lossless, so colours are reduced step by step until it fits.
+pub fn thumb_webp(input: &[u8]) -> Result<Vec<u8>, String> {
+    if input.len() > MAX_INPUT {
+        return Err("That picture is too big.".into());
+    }
+    let img =
+        image::load_from_memory(input).map_err(|_| "Could not read your profile picture.".to_string())?;
+    let (w, h) = (img.width(), img.height());
+    let side = w.min(h);
+    if side == 0 {
+        return Err("That picture is empty.".into());
+    }
+    let small = img
+        .crop_imm((w - side) / 2, (h - side) / 2, side, side)
+        .resize_exact(THUMB_SIDE, THUMB_SIDE, FilterType::Lanczos3)
+        .to_rgb8();
+    for bits in [8u8, 6, 5, 4, 3] {
+        let mask = 0xFFu8 << (8 - bits);
+        let mut q = small.clone();
+        q.pixels_mut().for_each(|p| p.0.iter_mut().for_each(|c| *c &= mask));
+        let mut out = Vec::new();
+        let enc = image::codecs::webp::WebPEncoder::new_lossless(&mut out);
+        q.write_with_encoder(enc).map_err(|_| "Could not prepare the picture.".to_string())?;
+        if out.len() <= veasna_proto::rep::MAX_THUMB {
+            return Ok(out);
+        }
+    }
+    Err("Could not make your picture small enough for the directory.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,5 +90,26 @@ mod tests {
         let back = image::load_from_memory(&jpeg).expect("decode");
         assert_eq!((back.width(), back.height()), (SIDE, SIDE));
         assert!(square_jpeg(b"not a picture").is_err());
+    }
+
+    #[test]
+    fn a_noisy_photo_still_makes_a_small_directory_picture() {
+        let mut seed = 7u32;
+        let img = image::RgbImage::from_fn(600, 600, |_, _| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let b = seed.to_be_bytes();
+            image::Rgb([b[0], b[1], b[2]])
+        });
+        let jpeg = square_jpeg(&{
+            let mut png = Vec::new();
+            img.write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png).expect("png");
+            png
+        })
+        .expect("jpeg");
+        let webp = thumb_webp(&jpeg).expect("webp");
+        assert!(webp.len() <= veasna_proto::rep::MAX_THUMB);
+        assert_eq!(&webp[..4], b"RIFF");
+        let back = image::load_from_memory(&webp).expect("decode");
+        assert_eq!((back.width(), back.height()), (THUMB_SIDE, THUMB_SIDE));
     }
 }

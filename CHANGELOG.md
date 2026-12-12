@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: contacts found through a relay's online list are reached even when the relay gives its address ending in /relay (core update).
 - Member directory: find people by @@name (or, from Trusted, by part of a name) under Add a contact → Directory, and choose in Settings whether people can also find you by your name and see your picture. Your @@name and contacts' names show who vouches for them, and you can save the certificate as a .veasna-cert file. This computer also takes care of your account's daily reputation tasks when it is the best device for them.
 - Faster delivery: the app tells its relays it is online, asks where a contact is online when it can't reach them, and your link names two relays (home and backup).
 - Search above the chat list: contacts by name and messages by their words or file name, in every chat.

@@ -425,11 +425,15 @@ async fn connection(state: State<'_, App>) -> Res<Option<veasna_core::net::NetSt
 #[tauri::command]
 async fn my_link(state: State<'_, App>) -> Res<String> {
     let node = state.node().await?;
-    let relay = node.addr().addrs.iter().find_map(|a| match a {
-        iroh::TransportAddr::Relay(u) => Some(u.to_string()),
-        _ => None,
-    });
-    let link = node.core().card_link(relay.as_deref().unwrap_or(""), &[], now()).map_err(plain)?;
+    // The home relay and a second one we keep a session on (PROTOCOL §3.1 tag 0x03).
+    let mut relays = node.my_relays();
+    if relays.is_empty() {
+        relays.extend(node.addr().addrs.iter().find_map(|a| match a {
+            iroh::TransportAddr::Relay(u) => Some(u.to_string()),
+            _ => None,
+        }));
+    }
+    let link = node.core().card_link_relays(&relays, &[], now()).map_err(plain)?;
     Ok(link)
 }
 

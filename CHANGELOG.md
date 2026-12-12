@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Faster delivery: the app tells its relays it is online, asks where a contact is online when it can't reach them, and your link names two relays (home and backup).
 - Search above the chat list: contacts by name and messages by their words or file name, in every chat.
 - Unblock people in Settings → Blocked people. They can then send a new request; your other devices unblock them too.
 - Messages go out at once, even while another of your devices is offline or a contact is still receiving a large file (core update).

@@ -135,8 +135,15 @@ pub async fn nearby_open(
     let mut rx = n.subscribe();
     let weak = Arc::downgrade(&n);
     tauri::async_runtime::spawn(async move {
+        // Waves already told about, so each one alerts once.
+        let mut told = std::collections::HashSet::new();
         while rx.recv().await.is_ok() {
             let Some(n) = weak.upgrade() else { break };
+            for p in n.state().people {
+                if p.status == veasna_core::nearby::Status::Asked && told.insert(p.key_hex.clone()) {
+                    crate::nearby_alert(&app, &p.emoji, &p.name);
+                }
+            }
             // Both offered their cards: add them as a contact.
             for (_, card) in n.take_cards() {
                 if let Some(node) = &node {

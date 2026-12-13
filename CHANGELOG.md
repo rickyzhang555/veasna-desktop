@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Quick Drop: drag files or folders from the Finder or Explorer onto one of your devices to send them (with one device nearby, anywhere on the page works).
+- Nearby: a dot on the 📡 button when someone waved, and a notification when the window is in the background.
 - Nearby (📡 in the sidebar): chat with people on the same Wi-Fi who have Nearby open, in Veasna Lite or Nokor IM, with no account shared and nothing kept. Choose a name and emoji, be visible while the page is open (or 30 minutes more), wave to someone, accept, ignore or block a wave, chat, and Add as contact when both of you tap it. The sidebar buttons move under the title so all five fit.
 - Quick Drop is now only between your own devices, as in Nokor IM, and its page is simpler: your devices nearby with Send files / Send a folder, recent drops, and where files are saved. Anyone else's drop is declined (send files to other people in a chat). The "Take these files?" question is gone; a notification says when files from your other device are saved.
 - Quick Drop: the ⇪ button opens a page that lists your own devices and contacts on the same network (Veasna Lite or Nokor IM). Send files or a whole folder straight to them, with no internet and no size limit, and see each drop's progress. Your own devices' drops are saved at once in Downloads → Veasna Quick Drop (or a folder you choose); a contact's drop asks you first and is declined after 60 seconds without an answer.

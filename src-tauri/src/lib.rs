@@ -192,6 +192,25 @@ fn drop_alert(app: &AppHandle, device: &str) {
         .show();
 }
 
+/// Tells the person someone on Nearby waved, while the window is in the background.
+fn nearby_alert(app: &AppHandle, emoji: &str, name: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    if window_in_front(app) {
+        return;
+    }
+    let who = if name.trim().is_empty() {
+        "Someone".to_string()
+    } else {
+        format!("{emoji} {name}").trim().to_string()
+    };
+    let _ = app
+        .notification()
+        .builder()
+        .title("Nearby")
+        .body(format!("{who} waved at you. Open Veasna Lite to answer."))
+        .show();
+}
+
 /// The window is on screen and in front: the person sees new messages there.
 fn window_in_front(app: &AppHandle) -> bool {
     app.get_webview_window("main").is_some_and(|w| {

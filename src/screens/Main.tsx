@@ -42,6 +42,8 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
   const [tick, setTick] = createSignal(0);
   const [announce, setAnnounce] = createSignal("");
   const [searching, setSearching] = createSignal(false);
+  // Waves waiting on Nearby, for the dot on its button.
+  const [waves, setWaves] = createSignal(0);
 
   onMount(async () => {
     const stop = await api.onEvent((e) => {
@@ -52,7 +54,16 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
       if (e.kind === "request") setAnnounce(`${who} wants to chat with you.`);
       if (e.kind === "accepted") setAnnounce(`${who} accepted your request.`);
     });
-    onCleanup(stop);
+    const countWaves = () =>
+      api
+        .nearbyState()
+        .then((s) => setWaves(s.on ? s.people.filter((p) => p.status === "asked").length + s.more_waiting : 0))
+        .catch(() => undefined);
+    const stopNearby = await api.onNearby(countWaves);
+    onCleanup(() => {
+      stop();
+      stopNearby();
+    });
   });
 
   const addLoopback = async () => {
@@ -91,8 +102,16 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
             <button class="icon" aria-label="Add a contact" title="Add a contact" onClick={() => setView({ kind: "add" })}>
               ＋
             </button>
-            <button class="icon" aria-label="Nearby" title="Nearby: chat with people on this Wi-Fi" onClick={() => setView({ kind: "nearby" })}>
+            <button
+              class="icon dot-host"
+              aria-label={waves() > 0 ? `Nearby, ${waves()} ${waves() === 1 ? "wave" : "waves"} waiting` : "Nearby"}
+              title="Nearby: chat with people on this Wi-Fi"
+              onClick={() => setView({ kind: "nearby" })}
+            >
               📡
+              <Show when={waves() > 0}>
+                <span class="dot" aria-hidden="true" />
+              </Show>
             </button>
             <button class="icon" aria-label="Quick Drop" title="Quick Drop: files to your other devices" onClick={() => setView({ kind: "drop" })}>
               ⇪

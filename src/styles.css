@@ -1455,3 +1455,24 @@ label.check.pick:hover {
   vertical-align: middle;
   margin-left: 6px;
 }
+
+.device-list li.drop-over {
+  outline: 3px solid var(--brand-strong);
+  outline-offset: -3px;
+  background: var(--surface-2);
+}
+
+button.dot-host {
+  position: relative;
+}
+
+button.dot-host .dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
+  border: 2px solid var(--surface);
+}

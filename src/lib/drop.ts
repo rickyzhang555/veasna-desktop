@@ -1,14 +1,6 @@
-// Words for Quick Drop: who a device is, what a drop holds and how it went.
-import type { Drop, NearbyDevice } from "../api";
+// Words for Quick Drop: what a drop holds and how it went.
+import type { Drop } from "../api";
 import { humanSize } from "./format";
-
-/** A nearby device in plain words: its own name, and whose it is. */
-export function deviceLabel(d: NearbyDevice, contactName: (root: string) => string | undefined): { name: string; whose: string } {
-  const name = d.device_name || "A device";
-  if (d.own) return { name, whose: "Your device" };
-  const who = contactName(d.root_hex);
-  return { name, whose: who ? `${who}'s device` : "A contact's device" };
-}
 
 /** "Trip and 2 more · 3 files, 1.2 MB". */
 export function dropSummary(d: Pick<Drop, "names" | "files" | "total">): string {
@@ -18,11 +10,17 @@ export function dropSummary(d: Pick<Drop, "names" | "files" | "total">): string 
   return `${what} · ${files}, ${humanSize(d.total)}`;
 }
 
+/** "Trip and 2 more · 3 files, 1.2 MB → Sok's phone": what went where, on one line. */
+export function dropLine(d: Drop): string {
+  const device = d.device_name || "your other device";
+  return d.incoming ? `${dropSummary(d)} ← ${device}` : `${dropSummary(d)} → ${device}`;
+}
+
 /** How a drop stands, for the list. */
 export function dropState(d: Drop): string {
   switch (d.state) {
     case "waiting":
-      return d.incoming ? "Waiting for your answer" : "Waiting for them to take it";
+      return "Waiting…";
     case "sending":
       return "Sending…";
     case "receiving":

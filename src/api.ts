@@ -32,7 +32,7 @@ export interface Drop {
 }
 
 export interface DropEvent {
-  kind: "devices" | "offer" | "progress" | "finished";
+  kind: "devices" | "progress" | "finished";
   id: string;
   done: number;
   total: number;
@@ -394,10 +394,9 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
   setNotify: (notify: boolean, notifyText: boolean) => invoke<void>("set_notify", { notify, notifyText }),
-  /** Quick Drop: devices nearby, sending, answering a contact's drop, the list of drops. */
+  /** Quick Drop: your other devices nearby, sending to them, the list of drops. */
   dropNearby: () => invoke<NearbyDevice[]>("drop_nearby"),
   dropSend: (deviceHex: string, paths: string[]) => invoke<string>("drop_send", { deviceHex, paths }),
-  dropAnswer: (id: string, accept: boolean) => invoke<boolean>("drop_answer", { id, accept }),
   drops: () => invoke<Drop[]>("drops"),
   dropFolder: () => invoke<string>("drop_folder"),
   /** "" puts it back in Downloads. Returns the folder in use. */

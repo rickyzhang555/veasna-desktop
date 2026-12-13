@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Quick Drop is now only between your own devices, as in Nokor IM, and its page is simpler: your devices nearby with Send files / Send a folder, recent drops, and where files are saved. Anyone else's drop is declined (send files to other people in a chat). The "Take these files?" question is gone; a notification says when files from your other device are saved.
 - Quick Drop: the ⇪ button opens a page that lists your own devices and contacts on the same network (Veasna Lite or Nokor IM). Send files or a whole folder straight to them, with no internet and no size limit, and see each drop's progress. Your own devices' drops are saved at once in Downloads → Veasna Quick Drop (or a folder you choose); a contact's drop asks you first and is declined after 60 seconds without an answer.
 - Quantum-safe signatures: every message this app sends is also signed with ML-DSA, as Nokor IM does, and contacts whose app signs this way are checked (core update).
 - Group chats of up to 50 people that work with ImCloud and Nokor IM groups: a New group button, a group page to rename it, add or remove people and leave, the sender's name above each message, and notifications that say who wrote in which group.

@@ -71,7 +71,7 @@ impl From<DropInfo> for DropView {
 /// One Quick Drop change for the window (`drop` events).
 #[derive(Clone, Debug, Serialize)]
 struct DropEvent {
-    /// `devices`, `offer`, `progress` or `finished`.
+    /// `devices`, `progress` or `finished`.
     kind: &'static str,
     id: String,
     done: u64,
@@ -95,26 +95,21 @@ pub fn forward(app: &AppHandle, q: &QuickDrop) {
                 QdEvent::Devices => {
                     DropEvent { kind: "devices", id: String::new(), done: 0, total: 0, drop: None }
                 }
-                QdEvent::Offer(d) => {
-                    crate::drop_alert(&handle, &d.device_name);
+                QdEvent::Progress { id, done, total } => {
+                    DropEvent { kind: "progress", id, done, total, drop: None }
+                }
+                QdEvent::Finished(d) => {
+                    if d.incoming && d.state == "done" {
+                        crate::drop_alert(&handle, &d.device_name);
+                    }
                     DropEvent {
-                        kind: "offer",
+                        kind: "finished",
                         id: d.id.clone(),
-                        done: 0,
+                        done: d.total,
                         total: d.total,
                         drop: Some(d.into()),
                     }
                 }
-                QdEvent::Progress { id, done, total } => {
-                    DropEvent { kind: "progress", id, done, total, drop: None }
-                }
-                QdEvent::Finished(d) => DropEvent {
-                    kind: "finished",
-                    id: d.id.clone(),
-                    done: d.total,
-                    total: d.total,
-                    drop: Some(d.into()),
-                },
             };
             let _ = handle.emit("drop", out);
         }
@@ -129,7 +124,7 @@ async fn qd(state: &App) -> Res<std::sync::Arc<QuickDrop>> {
         .ok_or_else(|| "Quick Drop is off. Turn on \"Find devices on this network\" in Settings.".to_string())
 }
 
-/// Own devices and contacts on this network that take drops from this computer.
+/// Your other devices on this network.
 #[tauri::command]
 pub async fn drop_nearby(state: State<'_, App>) -> Res<Vec<NearbyView>> {
     Ok(qd(&state).await?.nearby().into_iter().map(Into::into).collect())
@@ -139,12 +134,6 @@ pub async fn drop_nearby(state: State<'_, App>) -> Res<Vec<NearbyView>> {
 #[tauri::command]
 pub async fn drop_send(state: State<'_, App>, device_hex: String, paths: Vec<String>) -> Res<String> {
     qd(&state).await?.send(&device_hex, paths.into_iter().map(PathBuf::from).collect())
-}
-
-/// The person's answer to a contact's drop.
-#[tauri::command]
-pub async fn drop_answer(state: State<'_, App>, id: String, accept: bool) -> Res<bool> {
-    Ok(qd(&state).await?.answer(&id, accept))
 }
 
 /// Drops sent and taken since the app started, newest first.

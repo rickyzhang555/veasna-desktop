@@ -175,7 +175,7 @@ struct UiEvent {
     id: i64,
 }
 
-/// Tells the person a contact wants to drop files here, while the window is in the background.
+/// Tells the person files from their other device were saved, while the window is in the background.
 fn drop_alert(app: &AppHandle, device: &str) {
     use tauri_plugin_notification::NotificationExt;
     if window_in_front(app) {
@@ -185,7 +185,7 @@ fn drop_alert(app: &AppHandle, device: &str) {
         .notification()
         .builder()
         .title("Quick Drop")
-        .body(format!("{device} wants to send you files. Open Veasna Lite to take them."))
+        .body(format!("Files from {device} are saved."))
         .show();
 }
 
@@ -1454,7 +1454,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             drop::drop_nearby,
             drop::drop_send,
-            drop::drop_answer,
             drop::drops,
             drop::drop_folder,
             drop::set_drop_folder,

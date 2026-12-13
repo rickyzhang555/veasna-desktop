@@ -25,6 +25,9 @@ pub struct Settings {
     pub device_names: std::collections::BTreeMap<String, String>,
     /// Where Quick Drops from own devices and contacts are saved. Empty: Downloads.
     pub drop_folder: String,
+    /// The name and emoji Nearby shows (empty: the account's first name, 👋).
+    pub nearby_name: String,
+    pub nearby_emoji: String,
 }
 
 impl Default for Settings {
@@ -38,6 +41,8 @@ impl Default for Settings {
             notify_text: false,
             device_names: Default::default(),
             drop_folder: String::new(),
+            nearby_name: String::new(),
+            nearby_emoji: String::new(),
         }
     }
 }

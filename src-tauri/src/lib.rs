@@ -3,6 +3,7 @@
 
 mod avatar;
 mod drop;
+mod nearby;
 mod qr;
 mod settings;
 mod vault;
@@ -69,6 +70,8 @@ pub struct App {
     pairing: std::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
     /// A new device asking to join this account, waiting for the person's answer (§8).
     link_offer: Mutex<Option<veasna_core::net::LinkOffer>>,
+    /// The Nearby run, while it is on (PROTOCOL §6.6).
+    nearby: std::sync::Mutex<Option<Arc<veasna_core::nearby::Nearby>>>,
 }
 
 impl App {
@@ -515,6 +518,10 @@ async fn connection(state: State<'_, App>) -> Res<Option<veasna_core::net::NetSt
 #[tauri::command]
 async fn my_link(state: State<'_, App>) -> Res<String> {
     let node = state.node().await?;
+    link_of(&node)
+}
+
+fn link_of(node: &Node) -> Res<String> {
     // The home relay and a second one we keep a session on (PROTOCOL §3.1 tag 0x03).
     let mut relays = node.my_relays();
     if relays.is_empty() {
@@ -530,6 +537,10 @@ async fn my_link(state: State<'_, App>) -> Res<String> {
 #[tauri::command]
 async fn add_contact(state: State<'_, App>, link: String, note: String) -> Res<String> {
     let node = state.node().await?;
+    add_link(&node, &link, &note)
+}
+
+fn add_link(node: &Node, link: &str, note: &str) -> Res<String> {
     let link = link.trim();
     if link.is_empty() {
         return Err("Paste the link your contact sent you.".into());
@@ -1448,6 +1459,7 @@ pub fn run() {
                 key_home: std::sync::Mutex::new(None),
                 pairing: std::sync::Mutex::new(None),
                 link_offer: Mutex::new(None),
+                nearby: std::sync::Mutex::new(None),
             });
             Ok(())
         })
@@ -1457,6 +1469,16 @@ pub fn run() {
             drop::drops,
             drop::drop_folder,
             drop::set_drop_folder,
+            nearby::nearby_state,
+            nearby::nearby_open,
+            nearby::nearby_close,
+            nearby::nearby_stop,
+            nearby::nearby_stay,
+            nearby::nearby_scan,
+            nearby::nearby_send,
+            nearby::nearby_answer,
+            nearby::nearby_add_contact,
+            nearby::nearby_messages,
             status,
             groups,
             create_group,

@@ -39,6 +39,38 @@ export interface DropEvent {
   drop: Drop | null;
 }
 
+/** Someone on Nearby (PROTOCOL §6.6). */
+export interface NearbyPerson {
+  key_hex: string;
+  name: string;
+  emoji: string;
+  /** new: nothing yet; waiting: you waved; asked: they waved; open: chatting. */
+  status: "new" | "waiting" | "asked" | "open";
+  here: boolean;
+  wave_text: string;
+  last_text: string;
+  last_ms: number;
+  unread: number;
+  they_offer_contact: boolean;
+  i_offered_contact: boolean;
+}
+
+export interface NearbyState {
+  on: boolean;
+  name: string;
+  emoji: string;
+  visible_until_ms: number;
+  people: NearbyPerson[];
+  more_waiting: number;
+}
+
+export interface NearbyMessage {
+  id: string;
+  mine: boolean;
+  text: string;
+  at_ms: number;
+}
+
 export type ContactState = "requested_out" | "requested_in" | "approved" | "blocked";
 
 export interface FileInfo {
@@ -401,6 +433,18 @@ export const api = {
   dropFolder: () => invoke<string>("drop_folder"),
   /** "" puts it back in Downloads. Returns the folder in use. */
   setDropFolder: (path: string) => invoke<string>("set_drop_folder", { path }),
+  /** Nearby: chat with people on this network (PROTOCOL §6.6). */
+  nearbyState: () => invoke<NearbyState>("nearby_state"),
+  nearbyOpen: (name: string, emoji: string) => invoke<NearbyState>("nearby_open", { name, emoji }),
+  nearbyClose: () => invoke<void>("nearby_close"),
+  nearbyStop: () => invoke<void>("nearby_stop"),
+  nearbyStay: (minutes: number) => invoke<void>("nearby_stay", { minutes }),
+  nearbyScan: () => invoke<void>("nearby_scan"),
+  nearbySend: (keyHex: string, text: string) => invoke<void>("nearby_send", { keyHex, text }),
+  nearbyAnswer: (keyHex: string, answer: "accept" | "ignore" | "block") => invoke<void>("nearby_answer", { keyHex, answer }),
+  nearbyAddContact: (keyHex: string) => invoke<boolean>("nearby_add_contact", { keyHex }),
+  nearbyMessages: (keyHex: string) => invoke<NearbyMessage[]>("nearby_messages", { keyHex }),
+  onNearby: (f: () => void): Promise<UnlistenFn> => listen<null>("nearby", () => f()),
   onDrop: (f: (e: DropEvent) => void): Promise<UnlistenFn> => listen<DropEvent>("drop", (e) => f(e.payload)),
   onEvent: (f: (e: CoreEvent) => void): Promise<UnlistenFn> => listen<CoreEvent>("core", (e) => f(e.payload)),
   /** Why the code this device showed didn't work, in plain words. */

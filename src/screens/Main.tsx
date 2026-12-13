@@ -13,6 +13,7 @@ import { AddContact } from "./AddContact";
 import { SettingsPage } from "./Settings";
 import { GroupPage } from "./GroupPage";
 import { QuickDrop } from "./QuickDrop";
+import { Nearby } from "./Nearby";
 import { groupChat, groupPreview } from "../lib/group";
 
 type View =
@@ -22,6 +23,7 @@ type View =
   | { kind: "group"; root?: string }
   | { kind: "settings" }
   | { kind: "drop" }
+  | { kind: "nearby" }
   | { kind: "none" };
 
 export function Main(props: { status: Status; refreshStatus: () => void }) {
@@ -88,6 +90,9 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
             </button>
             <button class="icon" aria-label="Add a contact" title="Add a contact" onClick={() => setView({ kind: "add" })}>
               ＋
+            </button>
+            <button class="icon" aria-label="Nearby" title="Nearby: chat with people on this Wi-Fi" onClick={() => setView({ kind: "nearby" })}>
+              📡
             </button>
             <button class="icon" aria-label="Quick Drop" title="Quick Drop: files to your other devices" onClick={() => setView({ kind: "drop" })}>
               ⇪
@@ -194,6 +199,9 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
                 setView({ kind: "chat", root });
               }}
             />
+          </Match>
+          <Match when={view().kind === "nearby"}>
+            <Nearby back={() => setView({ kind: "none" })} contactAdded={refetch} />
           </Match>
           <Match when={view().kind === "drop"}>
             <QuickDrop back={() => setView({ kind: "none" })} />

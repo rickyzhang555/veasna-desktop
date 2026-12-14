@@ -1,6 +1,7 @@
 // One chat: its messages, and the composer. A pending request shows accept / block instead.
 import { createEffect, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { albumLabel, albumOf, columns, rows } from "../lib/album";
 import { api, errorText, type Contact, type Message } from "../api";
 import { humanSize, messageTime } from "../lib/format";
 import { Avatar } from "../ui/Avatar";
@@ -179,7 +180,7 @@ export function Chat(props: {
           <Show when={messages()?.length === 0}>
             <li class="empty muted">No messages yet. Say hello.</li>
           </Show>
-          <For each={messages()}>
+          <For each={rows(messages() ?? [])}>
             {(m) => (
               <li class="msg" classList={{ out: m.outgoing }}>
                 <Show when={group() && !m.outgoing} fallback={<span class="visually-hidden">{from(m)}:</span>}>
@@ -188,7 +189,17 @@ export function Chat(props: {
                 <Show when={byId(m.reply_to_id)}>
                   {(q) => <div class="quote">{q().deleted ? "Message deleted" : q().voice ? "Voice message" : q().text || q().file?.file_name}</div>}
                 </Show>
-                <Show when={m.deleted} fallback={<Body m={m} root={root()} save={saveAs} loaded={toBottom} changed={() => { refetch(); props.changed(); }} />}>
+                <Show
+                  when={m.deleted}
+                  fallback={
+                    <Show
+                      when={m.album_id ? albumOf(messages() ?? [], m) : null}
+                      fallback={<Body m={m} root={root()} save={saveAs} loaded={toBottom} changed={() => { refetch(); props.changed(); }} />}
+                    >
+                      {(items) => <Album items={items()} save={saveAs} loaded={toBottom} />}
+                    </Show>
+                  }
+                >
                   <em class="muted">Message deleted</em>
                 </Show>
                 <Show when={m.reactions.length > 0}>
@@ -202,7 +213,7 @@ export function Chat(props: {
                   </Show>
                   <time datetime={new Date(m.hlc_ms).toISOString()}>{messageTime(m.hlc_ms)}</time>
                   <Show when={m.outgoing}>
-                    <StatusIcon state={tickOf(m)} />
+                    <StatusIcon state={tickOf(albumOf(messages() ?? [], m).at(-1) ?? m)} />
                   </Show>
                   <Show when={!m.deleted}>
                     <button
@@ -232,8 +243,17 @@ export function Chat(props: {
                       <button onClick={() => { setReplyTo(null); setEditing(m); setText(m.text); setActionsFor(null); box?.focus(); }}>Edit</button>
                     </Show>
                     <Show when={m.outgoing}>
-                      <button class="danger" onClick={() => { setActionsFor(null); void run(() => api.deleteMessage(root(), m.env_id)); }}>
-                        Delete
+                      <button
+                        class="danger"
+                        onClick={() => {
+                          setActionsFor(null);
+                          const all = albumOf(messages() ?? [], m);
+                          void run(async () => {
+                            for (const x of all) await api.deleteMessage(root(), x.env_id);
+                          });
+                        }}
+                      >
+                        {m.album_id ? "Delete album" : "Delete"}
                       </button>
                     </Show>
                   </div>
@@ -353,6 +373,42 @@ function Body(props: { m: Message; root: string; save: (m: Message) => void; loa
         />
       )}
     </Show>
+  );
+}
+
+/** Photos and videos sent together, as one grid with the caption under it; each tile saves its file. */
+function Album(props: { items: Message[]; save: (m: Message) => void; loaded: () => void }) {
+  return (
+    <>
+      <ul class="album" aria-label={albumLabel(props.items)} style={{ "grid-template-columns": `repeat(${columns(props.items.length)}, 1fr)` }}>
+        <For each={props.items}>
+          {(m) => {
+            const video = () => !!m.file?.mime_type.startsWith("video/");
+            const [pic] = createResource(
+              () => (m.file?.available && !video() ? m.id : false),
+              (id) => api.picture(id),
+            );
+            const name = () => m.file?.file_name ?? "";
+            return (
+              <li>
+                <button
+                  class="tile"
+                  disabled={!m.file?.available}
+                  aria-label={`${video() ? "Video" : "Photo"} ${name()}${m.file?.available ? ", save" : ", on its way"}`}
+                  title={name()}
+                  onClick={() => props.save(m)}
+                >
+                  <Show when={pic()} fallback={<span aria-hidden="true">{video() ? "▶" : "🖼"}</span>}>
+                    {(src) => <img src={src()} alt="" onLoad={() => props.loaded()} />}
+                  </Show>
+                </button>
+              </li>
+            );
+          }}
+        </For>
+      </ul>
+      <Show when={props.items[0]?.text}>{(t) => <div style={{ "white-space": "pre-wrap" }}>{t()}</div>}</Show>
+    </>
   );
 }
 

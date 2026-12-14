@@ -112,6 +112,8 @@ export interface Message {
   sender_hex: string;
   /** The name the sender put on it (for group members who aren't your contacts). */
   sender_name: string;
+  /** The `id` of the album's first item for a photo or video in an album, else 0 (PROTOCOL §5.2). */
+  album_id?: number;
 }
 
 export interface GroupMember {

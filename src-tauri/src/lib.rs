@@ -1614,6 +1614,7 @@ mod tests {
             listened: false,
             sender_hex: String::new(),
             sender_name: String::new(),
+            album_id: 0,
         };
         assert_eq!(alert_text("Dara", &m, false), ("Dara".into(), "New message".into()));
         assert_eq!(alert_text("Dara", &m, true).1, "the secret plan");

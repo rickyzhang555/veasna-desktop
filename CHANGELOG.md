@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Long chats with many photos stay light: a picture is opened only when it scrolls near the screen, at the size it is shown (not full size), a few at a time, and pictures you scrolled past are skipped. The same photo in several chats is shrunk once. Nothing new is written to disk, and the chat no longer jumps when a picture above finishes opening.
 - Albums: photos and videos someone sent together show as one grid with the caption under it, as in Nokor IM; click a tile to save it, and Delete album removes them all. With the new engine, long messages over 4,096 characters go as several messages, and Nearby finds iPhones and iPads.
 - Add from a link (🔗 next to ＋ in the sidebar): paste a Veasna link or scan its QR code, and see what it is before anything happens: a contact (with their identity to compare, and a request to send), a relay admin invite (link the relay), or a new device asking to join. Pairing codes stay under Add a contact.
 - Relays you run appears in Settings only once a relay is linked, and there is no invite box there any more: paste the invite in Add from a link. When one of your devices links a relay, your other devices get access by themselves, each with a key of its own.

@@ -4,6 +4,7 @@
 mod avatar;
 mod drop;
 mod nearby;
+mod pictures;
 mod qr;
 mod relay_admin;
 mod settings;
@@ -990,24 +991,35 @@ fn mime_of(name: &str) -> &'static str {
 
 /// A received picture, as a data URL for the chat (pictures up to 8 MB).
 #[tauri::command]
-async fn picture(state: State<'_, App>, message_id: i64) -> Res<Option<String>> {
+async fn picture(state: State<'_, App>, message_id: i64, side: Option<u32>) -> Res<Option<String>> {
     let node = state.node().await?;
-    let c = node.core();
-    let Some(m) = c.message(message_id).map_err(plain)? else {
-        return Ok(None);
+    // The core's lock is held only here, never across the decode below.
+    let found = {
+        let c = node.core();
+        let Some(m) = c.message(message_id).map_err(plain)? else {
+            return Ok(None);
+        };
+        let Some(f) = m.file else { return Ok(None) };
+        let shown = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+        if !f.available || f.size > 8 * 1024 * 1024 || !shown.contains(&f.mime_type.as_str()) {
+            return Ok(None);
+        }
+        // At the size shown, kept by the file's hash: the same picture is opened and decoded once.
+        if let Some(url) = side.and_then(|side| pictures::kept(&f.sha256_hex, side)) {
+            return Ok(Some(url));
+        }
+        let bytes = c.file_bytes(message_id).map_err(plain)?;
+        (f.sha256_hex, f.mime_type, bytes)
     };
-    let Some(f) = m.file else { return Ok(None) };
-    let shown = ["image/jpeg", "image/png", "image/gif", "image/webp"];
-    if !f.available || f.size > 8 * 1024 * 1024 || !shown.contains(&f.mime_type.as_str()) {
-        return Ok(None);
+    let (sha, mime, bytes) = found;
+    if let Some(side) = side {
+        let url = tauri::async_runtime::spawn_blocking(move || pictures::make(&sha, side, &mime, &bytes))
+            .await
+            .map_err(|_| "Could not show the picture.".to_string())?;
+        return Ok(Some(url));
     }
-    let bytes = c.file_bytes(message_id).map_err(plain)?;
     use base64::Engine;
-    Ok(Some(format!(
-        "data:{};base64,{}",
-        f.mime_type,
-        base64::engine::general_purpose::STANDARD.encode(&*bytes)
-    )))
+    Ok(Some(format!("data:{};base64,{}", mime, base64::engine::general_purpose::STANDARD.encode(&*bytes))))
 }
 
 /// Sends a voice message recorded in the window. `audio_b64`: the recording; `levels`: loudness

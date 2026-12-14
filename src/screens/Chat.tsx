@@ -10,8 +10,67 @@ import { StatusIcon, tickOf } from "../ui/StatusIcon";
 import { Recorder, VoicePlayer } from "../ui/Voice";
 import { Forward } from "./Forward";
 import { memberLine, senderName } from "../lib/group";
+import { Loads, sideFor, whenNear } from "../lib/lazy";
 
 const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
+
+/** Pictures open a few at a time, only near the screen (lib/lazy.ts). */
+const loads = new Loads();
+
+/** Called when a picture has appeared: `box` is its message part, `before` its height until then. */
+type Loaded = (box: HTMLElement, before: number) => void;
+
+/**
+ * A picture of message `id()` (false: none, or not here yet) that opens only when `box()` comes
+ * near the screen, at the size `side` CSS pixels at most. A load that scrolled away before its
+ * turn doesn't happen.
+ */
+function lazyPicture(id: () => number | false, box: () => HTMLElement | undefined, side: number, loaded: Loaded) {
+  const [src, setSrc] = createSignal<string | null>(null);
+  let near = false;
+  let before = 0;
+  let cancel: (() => void) | null = null;
+  const start = () => {
+    const mid = id();
+    const el = box();
+    if (!near || !mid || !el || src() || cancel) return;
+    cancel = loads.add(async () => {
+      try {
+        const url = await api.picture(mid, sideFor(side, side, window.devicePixelRatio));
+        if (url) {
+          before = el.offsetHeight;
+          setSrc(url);
+        }
+      } finally {
+        cancel = null;
+      }
+    });
+  };
+  onMount(() => {
+    const el = box();
+    if (!el) return;
+    const stop = whenNear(el, (v) => {
+      near = v;
+      if (v) start();
+      else if (cancel) {
+        cancel();
+        cancel = null;
+      }
+    });
+    onCleanup(() => {
+      stop();
+      cancel?.();
+    });
+  });
+  // The file arrived while its message was already on screen.
+  createEffect(on(id, start, { defer: true }));
+  /** For the picture's `onLoad`: it has its size now. */
+  const shown = () => {
+    const el = box();
+    if (el) loaded(el, before);
+  };
+  return [src, shown] as const;
+}
 
 export function Chat(props: {
   contact: Contact;
@@ -79,6 +138,19 @@ export function Chat(props: {
   function toBottom() {
     if (list) list.scrollTop = list.scrollHeight;
   }
+
+  // Reading the newest messages: pictures that open keep the bottom in view. Reading older
+  // ones: a picture that opens above them doesn't move what is being read.
+  let atBottom = true;
+  const onScroll = () => {
+    if (list) atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+  };
+  const pictureLoaded: Loaded = (el, before) => {
+    if (!list) return;
+    if (atBottom) return toBottom();
+    const grew = el.offsetHeight - before;
+    if (grew !== 0 && el.getBoundingClientRect().bottom <= list.getBoundingClientRect().top + 1) list.scrollTop += grew;
+  };
 
   const run = async (f: () => Promise<unknown>) => {
     setError("");
@@ -176,7 +248,7 @@ export function Chat(props: {
       </Show>
 
       <Show when={props.contact.state === "approved"}>
-        <ol class="messages" ref={list} aria-label={group() ? `Messages in ${props.contact.name}` : `Messages with ${props.contact.name}`} aria-live="polite">
+        <ol class="messages" ref={list} onScroll={onScroll} aria-label={group() ? `Messages in ${props.contact.name}` : `Messages with ${props.contact.name}`} aria-live="polite">
           <Show when={messages()?.length === 0}>
             <li class="empty muted">No messages yet. Say hello.</li>
           </Show>
@@ -194,9 +266,9 @@ export function Chat(props: {
                   fallback={
                     <Show
                       when={m.album_id ? albumOf(messages() ?? [], m) : null}
-                      fallback={<Body m={m} root={root()} save={saveAs} loaded={toBottom} changed={() => { refetch(); props.changed(); }} />}
+                      fallback={<Body m={m} root={root()} save={saveAs} loaded={pictureLoaded} changed={() => { refetch(); props.changed(); }} />}
                     >
-                      {(items) => <Album items={items()} save={saveAs} loaded={toBottom} />}
+                      {(items) => <Album items={items()} save={saveAs} loaded={pictureLoaded} />}
                     </Show>
                   }
                 >
@@ -356,7 +428,7 @@ export function Chat(props: {
   );
 }
 
-function Body(props: { m: Message; root: string; save: (m: Message) => void; loaded: () => void; changed: () => void }) {
+function Body(props: { m: Message; root: string; save: (m: Message) => void; loaded: Loaded; changed: () => void }) {
   return (
     <Show when={props.m.voice} fallback={<FileBody m={props.m} save={props.save} loaded={props.loaded} />}>
       {(v) => (
@@ -377,21 +449,20 @@ function Body(props: { m: Message; root: string; save: (m: Message) => void; loa
 }
 
 /** Photos and videos sent together, as one grid with the caption under it; each tile saves its file. */
-function Album(props: { items: Message[]; save: (m: Message) => void; loaded: () => void }) {
+function Album(props: { items: Message[]; save: (m: Message) => void; loaded: Loaded }) {
   return (
     <>
       <ul class="album" aria-label={albumLabel(props.items)} style={{ "grid-template-columns": `repeat(${columns(props.items.length)}, 1fr)` }}>
         <For each={props.items}>
           {(m) => {
             const video = () => !!m.file?.mime_type.startsWith("video/");
-            const [pic] = createResource(
-              () => (m.file?.available && !video() ? m.id : false),
-              (id) => api.picture(id),
-            );
+            let tile: HTMLButtonElement | undefined;
+            const [pic, shown] = lazyPicture(() => (m.file?.available && !video() ? m.id : false), () => tile, 160, props.loaded);
             const name = () => m.file?.file_name ?? "";
             return (
               <li>
                 <button
+                  ref={tile}
                   class="tile"
                   disabled={!m.file?.available}
                   aria-label={`${video() ? "Video" : "Photo"} ${name()}${m.file?.available ? ", save" : ", on its way"}`}
@@ -399,7 +470,7 @@ function Album(props: { items: Message[]; save: (m: Message) => void; loaded: ()
                   onClick={() => props.save(m)}
                 >
                   <Show when={pic()} fallback={<span aria-hidden="true">{video() ? "▶" : "🖼"}</span>}>
-                    {(src) => <img src={src()} alt="" onLoad={() => props.loaded()} />}
+                    {(src) => <img src={src()} alt="" decoding="async" onLoad={shown} />}
                   </Show>
                 </button>
               </li>
@@ -412,17 +483,17 @@ function Album(props: { items: Message[]; save: (m: Message) => void; loaded: ()
   );
 }
 
-function FileBody(props: { m: Message; save: (m: Message) => void; loaded: () => void }) {
+function FileBody(props: { m: Message; save: (m: Message) => void; loaded: Loaded }) {
   const f = () => props.m.file;
-  const [pic] = createResource(
-    () => (f()?.available && f()?.mime_type.startsWith("image/") ? props.m.id : false),
-    (id) => api.picture(id),
-  );
+  let part: HTMLDivElement | undefined;
+  // lazyPicture reads `id` inside its own effect, and `loaded` only when a picture has opened.
+  // eslint-disable-next-line solid/reactivity
+  const [pic, shown] = lazyPicture(() => (f()?.available && f()?.mime_type.startsWith("image/") ? props.m.id : false), () => part, 320, (el, before) => props.loaded(el, before));
   return (
     <Show when={f()} fallback={<div style={{ "white-space": "pre-wrap" }}>{props.m.text}</div>}>
       {(file) => (
-        <div>
-          <Show when={pic()}>{(src) => <img src={src()} alt={`Picture: ${file().file_name}`} onLoad={() => props.loaded()} />}</Show>
+        <div ref={part}>
+          <Show when={pic()}>{(src) => <img src={src()} alt={`Picture: ${file().file_name}`} decoding="async" onLoad={shown} />}</Show>
           <div class="row">
             <span>📎 {file().file_name}</span>
             <span class="muted">{humanSize(file().size)}</span>

@@ -498,7 +498,8 @@ export const api = {
   react: (rootHex: string, envId: string, emoji: string) => invoke<void>("react", { rootHex, envId, emoji }),
   sendFile: (rootHex: string, path: string) => invoke<Message>("send_file", { rootHex, path }),
   saveFile: (messageId: number, path: string) => invoke<void>("save_file", { messageId, path }),
-  picture: (messageId: number) => invoke<string | null>("picture", { messageId }),
+  /** A picture file as a data URL; with `side`, scaled so its longer side is about that many pixels. */
+  picture: (messageId: number, side?: number) => invoke<string | null>("picture", { messageId, side: side ?? null }),
   /** `levels`: loudness measured while recording; the engine makes the waveform. */
   sendVoice: (rootHex: string, audioB64: string, mimeType: string, durationMs: number, levels: number[]) =>
     invoke<Message>("send_voice", { rootHex, audioB64, mimeType, durationMs, levels }),

@@ -463,6 +463,7 @@ export const api = {
   contacts: () => invoke<Contact[]>("contacts"),
   myLink: () => invoke<string>("my_link"),
   connection: () => invoke<Connection | null>("connection"),
+  relayListKnown: () => invoke<boolean>("relay_list_known"),
   addContact: (link: string, note: string) => invoke<string>("add_contact", { link, note }),
   /** My contact link as an SVG QR code. */
   myQr: () => invoke<string>("my_qr"),

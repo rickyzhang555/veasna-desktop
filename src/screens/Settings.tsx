@@ -98,6 +98,7 @@ export function SettingsPage(props: {
               <RelaysSection open={props.openRelay} tick={props.tick} />
 
               <Show when={settings()}>{(s) => <Notifications settings={s()} />}</Show>
+              <LastSeen />
 
               <Show when={settings()}>
                 {(s) => (
@@ -333,6 +334,44 @@ function Notifications(props: { settings: Settings }) {
           Off: a notification only says who wrote. Anyone who can see your screen can read notifications.
         </p>
       </div>
+      <p aria-live="polite" class="muted">
+        {note()}
+      </p>
+    </section>
+  );
+}
+
+/** Last seen & online (PROTOCOL §9.8): who may see it. Saved as soon as it changes. */
+function LastSeen() {
+  const [who] = createResource(() => api.statusVisibility());
+  const [note, setNote] = createSignal("");
+  const save = async (v: string) => {
+    setNote("");
+    try {
+      await api.setStatusVisibility(v);
+      setNote("Saved.");
+    } catch (e) {
+      setNote(errorText(e));
+    }
+  };
+  return (
+    <section class="section" aria-labelledby="lastseen-title">
+      <h3 id="lastseen-title">Last seen & online</h3>
+      <Show when={who()}>
+        {(w) => (
+          <div class="field">
+            <label for="lastseen-who">Who can see when you're online</label>
+            <select id="lastseen-who" aria-describedby="lastseen-hint" value={w()} onChange={(e) => save(e.currentTarget.value)}>
+              <option value="everybody">Everybody</option>
+              <option value="contacts">My contacts</option>
+              <option value="nobody">Nobody</option>
+            </select>
+            <p id="lastseen-hint" class="hint">
+              If you hide yours, you won't see anyone else's either: they show as "last seen recently".
+            </p>
+          </div>
+        )}
+      </Show>
       <p aria-live="polite" class="muted">
         {note()}
       </p>

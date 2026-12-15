@@ -1,3 +1,4 @@
+import type { ContactStatus } from "./lib/status";
 // The engine's commands (src-tauri/src/lib.rs). The window only renders what they return.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -517,6 +518,11 @@ export const api = {
   leaveGroup: (uidHex: string) => invoke<void>("leave_group", { uidHex }),
   /** Sends a message (its text or file) on to these contacts. Returns how many got it. */
   forward: (messageId: number, to: string[]) => invoke<number>("forward", { messageId, to }),
+  /** How these contacts are (PROTOCOL §9.8); their relays are asked at most once a minute each. */
+  contactStatuses: (rootsHex: string[]) => invoke<ContactStatus[]>("contact_statuses", { rootsHex }),
+  /** Who may see your online status: "everybody", "contacts" or "nobody". */
+  statusVisibility: () => invoke<string>("status_visibility"),
+  setStatusVisibility: (who: string) => invoke<void>("set_status_visibility", { who }),
   /** A contact's profile view; an empty root means yourself. */
   person: (rootHex: string) => invoke<Person>("person", { rootHex }),
   /** Same, after asking a relay for the latest reputation and badges. */

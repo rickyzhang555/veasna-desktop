@@ -10,6 +10,7 @@ import { StatusIcon, tickOf } from "../ui/StatusIcon";
 import { Recorder, VoicePlayer } from "../ui/Voice";
 import { Forward } from "./Forward";
 import { memberLine, senderName } from "../lib/group";
+import { statusLine, type ContactStatus } from "../lib/status";
 import { Loads, sideFor, whenNear } from "../lib/lazy";
 
 const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
@@ -88,6 +89,22 @@ export function Chat(props: {
     return g ? senderName(g, m) : m.outgoing ? "You" : props.contact.name;
   };
   const [messages, { refetch }] = createResource(root, (r) => api.messages(r));
+  // PROTOCOL §9.8: online / last seen for a 1:1 chat, asked again every minute while it's open.
+  const [status, setStatus] = createSignal<ContactStatus | undefined>();
+  createEffect(
+    on(root, (r) => {
+      setStatus(undefined);
+      if (group() || props.contact.state !== "approved") return;
+      const ask = () =>
+        api.contactStatuses([r]).then(
+          (l) => setStatus(l[0]),
+          () => {},
+        );
+      void ask();
+      const t = setInterval(ask, 60_000);
+      onCleanup(() => clearInterval(t));
+    }),
+  );
   const [text, setText] = createSignal("");
   const [replyTo, setReplyTo] = createSignal<Message | null>(null);
   const [editing, setEditing] = createSignal<Message | null>(null);
@@ -206,6 +223,9 @@ export function Chat(props: {
             <span class="who-text">
               <h2>{props.contact.name || "Unnamed"}</h2>
               <Show when={group()}>{(g) => <span class="muted who-sub">{memberLine(g())}</span>}</Show>
+              <Show when={!group() && statusLine(status())}>
+                <span class={status()?.state === "online" ? "who-sub online" : "muted who-sub"}>{statusLine(status())}</span>
+              </Show>
               <span class="visually-hidden">{group() ? "Group name and people" : "View profile"}</span>
             </span>
           </button>

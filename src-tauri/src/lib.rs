@@ -1142,6 +1142,67 @@ async fn forward(state: State<'_, App>, message_id: i64, to: Vec<String>) -> Res
 }
 
 // ---------------------------------------------------------------------------------------------
+// Online, away and last seen (PROTOCOL §9.8)
+
+/// How a contact is: `online`, `away`, `offline` or `recently` (unknown or hidden).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusView {
+    root_hex: String,
+    state: &'static str,
+    /// When they were last online (ms), 0 when unknown.
+    last_seen_ms: u64,
+}
+
+/// How these contacts are, for the people on screen: their relays are asked at most once a
+/// minute each.
+#[tauri::command]
+async fn contact_statuses(state: State<'_, App>, roots_hex: Vec<String>) -> Res<Vec<StatusView>> {
+    use veasna_proto::mailbox::PersonState;
+    let node = state.node().await?;
+    let roots = roots_hex.iter().map(|r| root_of(r)).collect::<Res<Vec<_>>>()?;
+    Ok(node
+        .contact_statuses(&roots)
+        .await
+        .into_iter()
+        .map(|(root, s)| StatusView {
+            root_hex: hex::encode(root),
+            state: match s.state {
+                PersonState::Online => "online",
+                PersonState::Away => "away",
+                PersonState::Offline => "offline",
+                PersonState::Recently => "recently",
+            },
+            last_seen_ms: s.last_seen_ms,
+        })
+        .collect())
+}
+
+/// Who may see your online status: `everybody`, `contacts` or `nobody`.
+#[tauri::command]
+async fn status_visibility(state: State<'_, App>) -> Res<String> {
+    use veasna_core::status::Visibility;
+    let node = state.node().await?;
+    let v = node.core().status_visibility().map_err(plain)?;
+    Ok(match v {
+        Visibility::Everybody => "everybody",
+        Visibility::Contacts => "contacts",
+        Visibility::Nobody => "nobody",
+    }
+    .into())
+}
+
+/// Sets who may see your online status; your relays learn it at once.
+#[tauri::command]
+async fn set_status_visibility(state: State<'_, App>, who: String) -> Res<()> {
+    let node = state.node().await?;
+    node.core().set_status_visibility(veasna_core::status::Visibility::parse(&who)).map_err(plain)?;
+    node.forget_statuses();
+    node.restart_mailboxes();
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
 // Profiles, badges and reputation (PROTOCOL §4.6, §2.6, §2.7)
 
 /// A contact's profile view, or your own with an empty `root_hex`.
@@ -1582,17 +1643,43 @@ pub fn run() {
             forward,
             person,
             refresh_person,
+            contact_statuses,
+            status_visibility,
+            set_status_visibility,
             avatar,
             set_profile,
             get_settings,
             set_notify,
             set_settings,
         ])
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        eprintln!("Veasna Lite could not start: {e}");
-        std::process::exit(1);
-    }
+        .build(tauri::generate_context!());
+    let app = match result {
+        Ok(app) => app,
+        Err(e) => {
+            eprintln!("Veasna Lite could not start: {e}");
+            std::process::exit(1);
+        }
+    };
+    let said_goodbye = std::sync::atomic::AtomicBool::new(false);
+    app.run(move |app, event| {
+        // PROTOCOL §9.8: say "offline" to our relays before we go (at most about 2 s), so
+        // contacts see "last seen just now" instead of online for minutes.
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if said_goodbye.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            api.prevent_exit();
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app.state::<App>();
+                let node = state.node.lock().await.take();
+                if let Some(node) = node {
+                    node.shutdown().await;
+                }
+                app.exit(code.unwrap_or(0));
+            });
+        }
+    });
 }
 
 #[cfg(test)]

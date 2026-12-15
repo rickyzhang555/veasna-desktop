@@ -156,7 +156,7 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
         <Search contacts={contacts() ?? []} tick={tick()} open={(r) => setView({ kind: "chat", root: r })} searching={setSearching} />
         <div class="list" role="presentation" hidden={searching()}>
           <Group title="Wants to chat" tick={tick()} items={byState("requested_in")} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={(c) => c.note || "New contact request"} />
-          <Group title="Chats" tick={tick()} items={sorted()} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={(c) => (c.group ? groupPreview(c.group, preview(c.last)) : preview(c.last))} time />
+          <Group title="Chats" tick={tick()} items={sorted()} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={(c) => (c.group ? groupPreview(c.group, preview(c.last && { ...c.last, outgoing: false })) : preview(c.last))} time />
           <Group title="Waiting for them to accept" tick={tick()} items={byState("requested_out")} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={() => "Request sent"} />
           <Show when={contacts() && contacts()!.length === 0}>
             <div class="empty">

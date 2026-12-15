@@ -221,7 +221,12 @@ export function Chat(props: {
           <button class="who" onClick={() => props.openProfile()} title={group() ? "Group name and people" : "View profile"}>
             <Avatar root={root()} sha={props.contact.avatar} name={props.contact.name} tick={props.tick} />
             <span class="who-text">
-              <h2>{props.contact.name || "Unnamed"}</h2>
+              <h2>
+                <span class="who-name-text">{props.contact.name || "Unnamed"}</span>
+                <Show when={!group()}>
+                  <Badges bits={props.contact.badges} />
+                </Show>
+              </h2>
               <Show when={group()}>{(g) => <span class="muted who-sub">{memberLine(g())}</span>}</Show>
               <Show when={!group() && statusLine(status())}>
                 <span class={status()?.state === "online" ? "who-sub online" : "muted who-sub"}>{statusLine(status())}</span>
@@ -229,9 +234,6 @@ export function Chat(props: {
               <span class="visually-hidden">{group() ? "Group name and people" : "View profile"}</span>
             </span>
           </button>
-          <Show when={!group()}>
-            <Badges bits={props.contact.badges} />
-          </Show>
         </div>
         <button onClick={() => props.openProfile()}>{group() ? "Group" : "Profile"}</button>
       </header>

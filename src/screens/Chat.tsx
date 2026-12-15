@@ -506,6 +506,10 @@ function FileBody(props: { m: Message; save: (m: Message) => void; loaded: Loade
           >
             <button onClick={() => props.save(props.m)}>Save…</button>
           </Show>
+          {/* The caption sent with a photo or file (Nokor IM sends one in `text`). */}
+          <Show when={props.m.text.trim()}>
+            <div class="caption" style={{ "white-space": "pre-wrap", "margin-top": "0.5rem" }}>{props.m.text}</div>
+          </Show>
         </div>
       )}
     </Show>

@@ -706,6 +706,10 @@ input.code-input {
   font-size: 0.85rem;
 }
 
+.who-sub.online {
+  color: var(--ok);
+}
+
 .msg .quote {
   border-left: 3px solid var(--brand);
   padding-left: 8px;

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Replies, reactions, edits and deletes now reach Nokor IM and come back from it: a reply shows its quote on both sides (veasna-core #58).
 - Online and last seen: a chat shows "online", "last seen 5 min ago" or "last seen recently" under the contact's name, checked every minute while it is open. Settings → *Last seen & online* sets who can see yours (Everybody, My contacts, Nobody; with Nobody you see nobody's). Quitting tells your relays you went offline, so contacts see it at once.
 - A group's line in the chat list says "You: hi" for your own last message, not "You: You: hi".
 - A photo or file that comes with a caption shows the caption under it. Before, only albums did, so a caption from Nokor IM on a single photo was lost from view.

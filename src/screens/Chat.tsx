@@ -4,6 +4,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { albumLabel, albumOf, columns, rows } from "../lib/album";
 import { api, errorText, type Contact, type Message } from "../api";
 import { humanSize, messageTime } from "../lib/format";
+import { directNote, onItsWay } from "../lib/files";
 import { Avatar } from "../ui/Avatar";
 import { Badges } from "../ui/Badges";
 import { StatusIcon, tickOf } from "../ui/StatusIcon";
@@ -520,13 +521,16 @@ function FileBody(props: { m: Message; save: (m: Message) => void; loaded: Loade
             <span>📎 {file().file_name}</span>
             <span class="muted">{humanSize(file().size)}</span>
           </div>
-          <Show
-            when={file().available}
-            fallback={
-              <p class="muted">{file().multi_part ? "This file is too big for Veasna Lite yet." : "The file is on its way…"}</p>
-            }
-          >
+          <Show when={file().available} fallback={<p class="muted">{onItsWay(file())}</p>}>
             <button onClick={() => props.save(props.m)}>Save…</button>
+          </Show>
+          <Show when={directNote(props.m)}>
+            {(note) => (
+              <p class="file-note">
+                <span aria-hidden="true">⚠ </span>
+                {note()}
+              </p>
+            )}
           </Show>
           {/* The caption sent with a photo or file (Nokor IM sends one in `text`). */}
           <Show when={props.m.text.trim()}>

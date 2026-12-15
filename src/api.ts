@@ -81,6 +81,9 @@ export interface FileInfo {
   sha256_hex: string;
   available: boolean;
   multi_part: boolean;
+  /** Parts on this device and in all (1 and 1 for a file up to 32 MB). */
+  parts_here?: number;
+  parts_total?: number;
 }
 
 export interface SearchHit {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Big files: you can now send files up to 2 GB (was 64 MB). Files over 32 MB go in parts and carry on from where they stopped; a file on its way shows how many parts are here.
+- A large file (10 MB and up) shows a small red note while it travels: it goes straight between your two devices, not through a server, so it can take a while and may stop on a slow or unstable internet, and it carries on by itself while you're both online.
+- The ticks of a file message are honest now: delivered and read show only once the whole file arrived. A file sent while the other person was offline now arrives when they come back (veasna-core #65).
 - Contact badges in the chat header now sit inline next to the contact's name instead of beside the name and status block.
 - A contact request sent while offline no longer stays on "waiting": it goes again as soon as you're online (veasna-core 3bb0c6f, issue veasna-core#62).
 - A copy of Veasna Lite built without a relay list now says "Offline · no relays" and what to do, instead of "Connecting…" for ever. The Inspect test build gets the release relay list (the repository variable, read with gh, or a git-ignored relay-list.local), so it goes online; `--no-relays` builds one without it.

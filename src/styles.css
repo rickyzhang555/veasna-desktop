@@ -322,6 +322,13 @@ button.large {
   min-width: 2.2em;
 }
 
+.file-note {
+  color: var(--danger);
+  font-size: 0.85em;
+  margin: calc(var(--space) * 0.75) 0 0;
+  max-width: 32em;
+}
+
 .warning {
   border-left: 4px solid var(--danger);
   background: var(--surface);

@@ -44,7 +44,7 @@ fn plain(e: veasna_core::Error) -> String {
             "That picture can't be used. Pick a JPEG, PNG or WebP picture.".into()
         }
         E::Invalid(what) if what.contains("large") || what.contains("long") => {
-            "That is too big to send. Files can be up to 64 MB.".into()
+            "That is too big to send. Files can be up to 2 GB for now.".into()
         }
         E::Invalid(what) if what.contains("link") || what.contains("card") => {
             "That doesn't look like a Veasna contact link. Ask for a new one.".into()
@@ -944,8 +944,9 @@ async fn react(state: State<'_, App>, root_hex: String, env_id: String, emoji: S
     Ok(())
 }
 
-/// Largest file Lite sends (PROTOCOL §5: one blob).
-const MAX_FILE: u64 = 64 * 1024 * 1024;
+/// Largest file this app sends. The wire has no limit (PROTOCOL §5.3: 32 MiB parts), but the app
+/// still holds a file in memory while it encrypts it, so it stops at 2 GB for now.
+const MAX_FILE: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Sends a file the person picked in the open dialog.
 #[tauri::command]
@@ -956,7 +957,7 @@ async fn send_file(state: State<'_, App>, root_hex: String, path: String) -> Res
         return Err("Pick a file, not a folder.".into());
     }
     if meta.len() > MAX_FILE {
-        return Err("That file is bigger than 64 MB, the most Veasna Lite can send.".into());
+        return Err("That file is bigger than 2 GB, the most Veasna Lite can send for now.".into());
     }
     let bytes =
         zeroize::Zeroizing::new(std::fs::read(&path).map_err(|_| "That file can't be read.".to_string())?);
@@ -1746,6 +1747,8 @@ mod tests {
             sha256_hex: String::new(),
             available: false,
             multi_part: false,
+            parts_here: 0,
+            parts_total: 1,
         });
         assert_eq!(alert_text("Dara", &m, false).1, "Sent a file");
         assert_eq!(alert_text("Dara", &m, true).1, "Sent a file: plan.pdf");

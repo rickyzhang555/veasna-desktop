@@ -44,7 +44,7 @@ fn plain(e: veasna_core::Error) -> String {
             "That picture can't be used. Pick a JPEG, PNG or WebP picture.".into()
         }
         E::Invalid(what) if what.contains("large") || what.contains("long") => {
-            "That is too big to send. Files can be up to 2 GB for now.".into()
+            "That is too big to send.".into()
         }
         E::Invalid(what) if what.contains("link") || what.contains("card") => {
             "That doesn't look like a Veasna contact link. Ask for a new one.".into()
@@ -944,11 +944,11 @@ async fn react(state: State<'_, App>, root_hex: String, env_id: String, emoji: S
     Ok(())
 }
 
-/// Largest file this app sends. The wire has no limit (PROTOCOL §5.3: 32 MiB parts), but the app
-/// still holds a file in memory while it encrypts it, so it stops at 2 GB for now.
-const MAX_FILE: u64 = 2 * 1024 * 1024 * 1024;
+/// Longest voice recording held in memory to send.
+const MAX_VOICE: u64 = 64 * 1024 * 1024;
 
-/// Sends a file the person picked in the open dialog.
+/// Sends a file the person picked in the open dialog. Any size: it is read, encrypted and stored
+/// one 32 MiB part at a time (PROTOCOL §5.3), never all in memory.
 #[tauri::command]
 async fn send_file(state: State<'_, App>, root_hex: String, path: String) -> Res<Message> {
     let path = PathBuf::from(path);
@@ -956,15 +956,27 @@ async fn send_file(state: State<'_, App>, root_hex: String, path: String) -> Res
     if !meta.is_file() {
         return Err("Pick a file, not a folder.".into());
     }
-    if meta.len() > MAX_FILE {
-        return Err("That file is bigger than 2 GB, the most Veasna Lite can send for now.".into());
-    }
-    let bytes =
-        zeroize::Zeroizing::new(std::fs::read(&path).map_err(|_| "That file can't be read.".to_string())?);
+    let root = root_of(&root_hex)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mime = mime_of(&name);
     let node = state.node().await?;
-    let m = node.core().send_file(&root_of(&root_hex)?, &bytes, &name, mime, now()).map_err(plain)?;
+    let n2 = node.clone();
+    let sealed = tauri::async_runtime::spawn_blocking(move || {
+        let mut f = std::fs::File::open(&path).map_err(|_| "That file can't be opened.".to_string())?;
+        veasna_core::files::seal_file(
+            &mut f,
+            meta.len(),
+            |sha, data| n2.core().store_own_blob(sha, data, now()),
+            |_, _| {},
+        )
+        .map_err(|e| match e {
+            veasna_core::Error::Invalid(w) if w.contains("read") => "That file can't be read.".to_string(),
+            e => plain(e),
+        })
+    })
+    .await
+    .map_err(|_| "That file can't be read.".to_string())??;
+    let m = node.core().send_sealed_file(&root, sealed, &name, mime, now()).map_err(plain)?;
     node.kick();
     Ok(m)
 }
@@ -973,10 +985,27 @@ async fn send_file(state: State<'_, App>, root_hex: String, path: String) -> Res
 #[tauri::command]
 async fn save_file(state: State<'_, App>, message_id: i64, path: String) -> Res<()> {
     let node = state.node().await?;
-    let bytes =
-        node.core().file_bytes(message_id).map_err(|_| "That file hasn't arrived yet.".to_string())?;
-    std::fs::write(&path, &*bytes)
-        .map_err(|_| "Could not save the file there. Pick another folder.".to_string())
+    let plan = node.core().file_plan(message_id).map_err(plain)?;
+    // A part at a time, straight to disk (§5.3).
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = std::fs::File::create(&path)
+            .map_err(|_| "Could not save the file there. Pick another folder.".to_string())?;
+        veasna_core::files::open_file(&plan, |sha| node.core().blob(sha), &mut out).map_err(|e| {
+            let _ = std::fs::remove_file(&path);
+            match e {
+                veasna_core::Error::Invalid(w) if w.contains("arrived") => {
+                    "That file hasn't arrived yet.".to_string()
+                }
+                veasna_core::Error::Invalid(w) if w.contains("written") => {
+                    "Could not save the file there. Pick another folder.".to_string()
+                }
+                e => plain(e),
+            }
+        })?;
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Could not save the file there. Pick another folder.".to_string())?
 }
 
 /// A small, fixed list: the receiver only uses it to pick an icon or a preview.
@@ -1044,7 +1073,7 @@ async fn send_voice(
     levels: Vec<f32>,
 ) -> Res<Message> {
     use base64::Engine;
-    if audio_b64.len() as u64 > MAX_FILE / 3 * 4 + 4 {
+    if audio_b64.len() as u64 > MAX_VOICE / 3 * 4 + 4 {
         return Err("That recording is too long to send.".into());
     }
     let bytes = zeroize::Zeroizing::new(
@@ -1124,26 +1153,18 @@ async fn forward(state: State<'_, App>, message_id: i64, to: Vec<String>) -> Res
     if m.deleted {
         return Err("That message was deleted.".into());
     }
-    let file = match &m.file {
-        Some(f) if !f.available => return Err("The file hasn't arrived yet, so it can't be sent on.".into()),
-        Some(f) => Some((
-            c.file_bytes(message_id).map_err(plain)?,
-            f.file_name.clone(),
-            f.mime_type.clone(),
-            m.voice.clone(),
-        )),
-        None => None,
-    };
+    if m.file.as_ref().is_some_and(|f| !f.available) {
+        return Err("The file hasn't arrived yet, so it can't be sent on.".into());
+    }
     let mut sent = 0;
     for r in &to {
         let root = root_of(r)?;
-        match &file {
-            Some((bytes, _, mime, Some(v))) => {
-                c.send_voice(&root, bytes, mime, v.duration_ms, &v.waveform, now()).map_err(plain)?
-            }
-            Some((bytes, name, mime, None)) => c.send_file(&root, bytes, name, mime, now()).map_err(plain)?,
-            None => c.send_text(&root, &m.text, None, now()).map_err(plain)?,
-        };
+        if m.file.is_some() {
+            // The same blobs and key: no second copy of a big file (§5).
+            c.forward_file(message_id, &root, now()).map_err(plain)?;
+        } else {
+            c.send_text(&root, &m.text, None, now()).map_err(plain)?;
+        }
         sent += 1;
     }
     drop(c);

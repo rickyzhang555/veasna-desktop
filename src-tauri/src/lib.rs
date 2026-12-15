@@ -535,6 +535,13 @@ fn group_error(e: veasna_core::Error) -> String {
 }
 
 /// How this computer is connected, for the status line. `None` while the account is closed.
+/// Whether this build knows where to fetch the relay list (PROTOCOL §10). A build without one
+/// can't go online until a peer passes a list on or the person adds a relay.
+#[tauri::command]
+fn relay_list_known() -> bool {
+    !relay_list_urls().is_empty()
+}
+
 #[tauri::command]
 async fn connection(state: State<'_, App>) -> Res<Option<veasna_core::net::NetStatus>> {
     Ok(state.node.lock().await.as_ref().map(|n| n.status()))
@@ -1665,6 +1672,7 @@ pub fn run() {
             set_notify,
             set_settings,
             inspect_answer,
+            relay_list_known,
         ])
         .build(tauri::generate_context!());
     let app = match result {

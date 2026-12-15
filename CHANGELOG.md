@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A contact request sent while offline no longer stays on "waiting": it goes again as soon as you're online (veasna-core 3bb0c6f, issue veasna-core#62).
+- A copy of Veasna Lite built without a relay list now says "Offline · no relays" and what to do, instead of "Connecting…" for ever. The Inspect test build gets the release relay list (the repository variable, read with gh, or a git-ignored relay-list.local), so it goes online; `--no-relays` builds one without it.
 - Replies, reactions, edits and deletes now reach Nokor IM and come back from it: a reply shows its quote on both sides (veasna-core #58).
 - Online and last seen: a chat shows "online", "last seen 5 min ago" or "last seen recently" under the contact's name, checked every minute while it is open. Settings → *Last seen & online* sets who can see yours (Everybody, My contacts, Nobody; with Nobody you see nobody's). Quitting tells your relays you went offline, so contacts see it at once.
 - A group's line in the chat list says "You: hi" for your own last message, not "You: You: hi".

@@ -13,6 +13,12 @@ export function humanSize(n: number): string {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 }
 
+/** "1.4 MB/s", "320 KB/s", or "" when speed isn't measured yet. */
+export function humanSpeed(bytesPerSec: number): string {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return "";
+  return `${humanSize(Math.round(bytesPerSec))}/s`;
+}
+
 /** A message time: the clock today, the day this week, the date before that. */
 export function messageTime(ms: number, now = Date.now()): string {
   const d = new Date(ms);

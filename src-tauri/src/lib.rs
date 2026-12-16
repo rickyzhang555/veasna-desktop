@@ -5,6 +5,7 @@ mod avatar;
 mod drop;
 #[cfg(feature = "inspect")]
 mod inspect;
+mod links;
 mod nearby;
 mod pictures;
 mod qr;
@@ -128,6 +129,19 @@ async fn start(app: &AppHandle, state: &App, core: Core) -> Res<()> {
     if let Some(q) = node.quick_drop() {
         drop::forward(app, &q);
     }
+    let mut tx_rx = node.subscribe_transfers();
+    let tx_handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            match tx_rx.recv().await {
+                Ok(ev) => {
+                    let _ = tx_handle.emit("transfer", ev);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(_) => break,
+            }
+        }
+    });
     let mut rx = node.subscribe();
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -947,10 +961,20 @@ async fn react(state: State<'_, App>, root_hex: String, env_id: String, emoji: S
 /// Longest voice recording held in memory to send.
 const MAX_VOICE: u64 = 64 * 1024 * 1024;
 
-/// Sends a file the person picked in the open dialog. Any size: it is read, encrypted and stored
-/// one 32 MiB part at a time (PROTOCOL §5.3), never all in memory.
+/// Longest clipboard-pasted file held in memory to send.
+const MAX_PASTE: u64 = 64 * 1024 * 1024;
+
+/// Sends a file the person picked in the open dialog, with optional caption and reply target.
+/// Any size: it is read, encrypted and stored one 32 MiB part at a time (PROTOCOL §5.3), never all
+/// in memory.
 #[tauri::command]
-async fn send_file(state: State<'_, App>, root_hex: String, path: String) -> Res<Message> {
+async fn send_file(
+    state: State<'_, App>,
+    root_hex: String,
+    path: String,
+    caption: Option<String>,
+    reply_to: Option<i64>,
+) -> Res<Message> {
     let path = PathBuf::from(path);
     let meta = std::fs::metadata(&path).map_err(|_| "That file can't be opened.".to_string())?;
     if !meta.is_file() {
@@ -976,9 +1000,203 @@ async fn send_file(state: State<'_, App>, root_hex: String, path: String) -> Res
     })
     .await
     .map_err(|_| "That file can't be read.".to_string())??;
-    let m = node.core().send_sealed_file(&root, sealed, &name, mime, now()).map_err(plain)?;
+    let m = node
+        .core()
+        .send_sealed_file_with_caption(&root, sealed, &name, mime, caption.as_deref(), reply_to, now())
+        .map_err(plain)?;
     node.kick();
     Ok(m)
+}
+
+/// Sends one or more files (e.g. a multi-photo album) with an optional caption on the first item.
+/// Any size: each file is read, encrypted and stored one 32 MiB part at a time (PROTOCOL §5.3).
+#[tauri::command]
+async fn send_files(
+    state: State<'_, App>,
+    root_hex: String,
+    paths: Vec<String>,
+    caption: Option<String>,
+    reply_to: Option<i64>,
+) -> Res<Vec<Message>> {
+    if paths.is_empty() {
+        return Err("Pick at least one file.".into());
+    }
+    if paths.len() > veasna_core::albums::ALBUM_MAX {
+        return Err("Send at most 10 files at once.".into());
+    }
+    let to = root_of(&root_hex)?;
+    let mut items = Vec::with_capacity(paths.len());
+    for raw in paths {
+        let path = PathBuf::from(raw);
+        let meta = std::fs::metadata(&path).map_err(|_| "One of those files can't be opened.".to_string())?;
+        if !meta.is_file() {
+            return Err("Pick files, not folders.".into());
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mime = mime_of(&name);
+        items.push((path, meta.len(), name, mime));
+    }
+    let node = state.node().await?;
+    let mut sent = Vec::with_capacity(items.len());
+    let base_ms = now();
+    for (i, (path, len, name, mime)) in items.into_iter().enumerate() {
+        let cap = if i == 0 { caption.as_deref() } else { None };
+        let rep = if i == 0 { reply_to } else { None };
+        tracing::debug!("send_files[{i}]: {name} ({len} bytes, {mime})");
+        let n2 = node.clone();
+        let sealed = tauri::async_runtime::spawn_blocking(move || {
+            let mut f =
+                std::fs::File::open(&path).map_err(|_| "One of those files can't be opened.".to_string())?;
+            veasna_core::files::seal_file(
+                &mut f,
+                len,
+                |sha, data| n2.core().store_own_blob(sha, data, now()),
+                |_, _| {},
+            )
+            .map_err(|e| match e {
+                veasna_core::Error::Invalid(w) if w.contains("read") => {
+                    "One of those files can't be read.".to_string()
+                }
+                e => plain(e),
+            })
+        })
+        .await
+        .map_err(|_| "One of those files can't be read.".to_string())??;
+        let res =
+            node.core().send_sealed_file_with_caption(&to, sealed, &name, mime, cap, rep, base_ms + i as i64);
+        let due_n = node.core().due(now()).map(|d| d.len());
+        tracing::debug!(
+            "send_files[{i}] done: ok={} err={:?} due={due_n:?}",
+            res.is_ok(),
+            res.as_ref().err()
+        );
+        let m = res.map_err(plain)?;
+        sent.push(m);
+    }
+    node.kick();
+    tracing::debug!("send_files: kicked node");
+    Ok(sent)
+}
+
+/// Sends a file from raw base64 bytes (e.g. a screenshot pasted from the clipboard).
+#[tauri::command]
+async fn send_file_bytes(
+    state: State<'_, App>,
+    root_hex: String,
+    data_b64: String,
+    file_name: String,
+    mime_type: String,
+    caption: Option<String>,
+    reply_to: Option<i64>,
+) -> Res<Message> {
+    use base64::Engine;
+    let bytes = zeroize::Zeroizing::new(
+        base64::engine::general_purpose::STANDARD
+            .decode(data_b64.as_bytes())
+            .map_err(|_| "Could not read the pasted image or file.".to_string())?,
+    );
+    if bytes.is_empty() {
+        return Err("That file is empty.".into());
+    }
+    if bytes.len() as u64 > MAX_PASTE {
+        return Err("That pasted file is bigger than 64 MB.".into());
+    }
+    let name = if file_name.trim().is_empty() { "pasted-image.png".into() } else { file_name };
+    let mime = if mime_type.trim().is_empty() { mime_of(&name).to_string() } else { mime_type };
+    let node = state.node().await?;
+    let m = node
+        .core()
+        .send_file_with_caption(
+            &root_of(&root_hex)?,
+            &bytes,
+            &name,
+            &mime,
+            caption.as_deref(),
+            reply_to,
+            now(),
+        )
+        .map_err(plain)?;
+    node.kick();
+    Ok(m)
+}
+
+/// Metadata and optional thumbnail for a local file staged in the composer tray.
+#[derive(Clone, Debug, Serialize)]
+struct StagedFileInfo {
+    path: String,
+    name: String,
+    size: u64,
+    mime_type: String,
+    thumb_url: Option<String>,
+}
+
+#[tauri::command]
+async fn file_info_preview(path: String) -> Res<StagedFileInfo> {
+    let pb = PathBuf::from(&path);
+    let meta = std::fs::metadata(&pb).map_err(|_| "That file can't be opened.".to_string())?;
+    if !meta.is_file() {
+        return Err("Pick a file, not a folder.".into());
+    }
+    let size = meta.len();
+    let name = pb.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mime = mime_of(&name);
+    let thumb_url = if mime.starts_with("image/") && size <= 16 * 1024 * 1024 {
+        let pb_clone = pb.clone();
+        let mime_owned = mime.to_string();
+        tokio::task::spawn_blocking(move || {
+            let bytes = std::fs::read(&pb_clone).ok()?;
+            let key = format!("staged:{}:{size}", pb_clone.to_string_lossy());
+            Some(pictures::make(&key, 128, &mime_owned, &bytes))
+        })
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
+    Ok(StagedFileInfo { path, name, size, mime_type: mime.to_string(), thumb_url })
+}
+
+#[tauri::command]
+async fn pin_message(state: State<'_, App>, root_hex: String, message_id: i64) -> Res<()> {
+    let node = state.node().await?;
+    node.core().pin_message(&root_of(&root_hex)?, message_id, now()).map_err(plain)
+}
+
+#[tauri::command]
+async fn unpin_message(state: State<'_, App>, root_hex: String, message_id: i64) -> Res<()> {
+    let node = state.node().await?;
+    node.core().unpin_message(&root_of(&root_hex)?, message_id).map_err(plain)
+}
+
+#[tauri::command]
+async fn pinned_messages(state: State<'_, App>, root_hex: String) -> Res<Vec<Message>> {
+    let node = state.node().await?;
+    node.core().pinned_messages(&root_of(&root_hex)?).map_err(plain)
+}
+
+#[tauri::command]
+async fn cancel_transfer(state: State<'_, App>, sha256_hex: String) -> Res<()> {
+    let node = state.node().await?;
+    node.cancel_transfer(&sha256_hex);
+    Ok(())
+}
+
+#[tauri::command]
+async fn resume_transfer(state: State<'_, App>, sha256_hex: String) -> Res<()> {
+    let node = state.node().await?;
+    node.resume_transfer(&sha256_hex);
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_url(url: String) -> Res<()> {
+    links::open_external(&url)
+}
+
+#[tauri::command]
+async fn fetch_link_preview(url: String) -> Res<links::LinkPreview> {
+    links::fetch_preview(&url).await
 }
 
 /// Saves a received (or sent) file where the person chose in the save dialog.
@@ -1676,6 +1894,16 @@ pub fn run() {
             delete_message,
             react,
             send_file,
+            send_files,
+            send_file_bytes,
+            file_info_preview,
+            pin_message,
+            unpin_message,
+            pinned_messages,
+            cancel_transfer,
+            resume_transfer,
+            open_url,
+            fetch_link_preview,
             save_file,
             picture,
             send_voice,

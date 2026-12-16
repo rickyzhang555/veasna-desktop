@@ -20,7 +20,14 @@ function load(root: string, sha: string): Promise<string | null> {
 }
 
 /** `root` empty means yourself. `tick` re-checks a picture that was still on its way. */
-export function Avatar(props: { root: string; sha: string | null | undefined; name: string; size?: "lg"; tick?: number }) {
+export function Avatar(props: {
+  root: string;
+  sha: string | null | undefined;
+  name: string;
+  size?: "lg";
+  group?: boolean;
+  tick?: number;
+}) {
   const [url] = createResource(
     () => (props.sha ? { root: props.root, sha: props.sha, tick: props.tick ?? 0 } : false),
     (k) => load(k.root, k.sha),
@@ -29,12 +36,14 @@ export function Avatar(props: { root: string; sha: string | null | undefined; na
     <Show
       when={url()}
       fallback={
-        <span class="avatar" classList={{ lg: props.size === "lg" }} aria-hidden="true">
+        <span class="avatar" classList={{ lg: props.size === "lg", group: Boolean(props.group) }} aria-hidden="true">
           {initials(props.name)}
         </span>
       }
     >
-      {(src) => <img class="avatar" classList={{ lg: props.size === "lg" }} src={src()} alt="" />}
+      {(src) => (
+        <img class="avatar" classList={{ lg: props.size === "lg", group: Boolean(props.group) }} src={src()} alt="" />
+      )}
     </Show>
   );
 }

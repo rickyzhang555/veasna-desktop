@@ -3,6 +3,7 @@ import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { api, errorText, type Contact, type SearchHit } from "../api";
 import { messageTime } from "../lib/format";
 import { Avatar } from "../ui/Avatar";
+import { GroupIcon } from "../ui/GroupIcon";
 
 export function Search(props: {
   contacts: Contact[];
@@ -68,9 +69,12 @@ export function Search(props: {
                 {(c) => (
                   <li>
                     <button onClick={() => { setQuery(""); props.open(c.root_hex); }}>
-                      <Avatar root={c.root_hex} sha={c.avatar} name={c.name} tick={props.tick} />
+                      <Avatar root={c.root_hex} sha={c.avatar} name={c.name} group={Boolean(c.group)} tick={props.tick} />
                       <span class="text">
                         <span class="name">
+                          <Show when={c.group}>
+                            <GroupIcon />
+                          </Show>
                           <span class="name-text">{c.name || "Unnamed"}</span>
                         </span>
                       </span>
@@ -92,9 +96,12 @@ export function Search(props: {
                   return (
                     <li>
                       <button onClick={() => { setQuery(""); props.open(h.root_hex); }}>
-                        <Avatar root={h.root_hex} sha={c()?.avatar ?? null} name={h.name} tick={props.tick} />
+                        <Avatar root={h.root_hex} sha={c()?.avatar ?? null} name={h.name} group={Boolean(c()?.group)} tick={props.tick} />
                         <span class="text">
                           <span class="name">
+                            <Show when={c()?.group}>
+                              <GroupIcon />
+                            </Show>
                             <span class="name-text">{h.name || "Unnamed"}</span>
                           </span>
                           <span class="sub">{snippet(h)}</span>

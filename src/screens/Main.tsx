@@ -1,10 +1,11 @@
 // The main window: contacts and chats on the left, the open chat (or a page) on the right.
-import { createResource, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { createResource, createSignal, For, type JSX, Match, onCleanup, onMount, Show, Switch } from "solid-js";
 import { Search } from "./Search";
 import { api, errorText, type Contact, type Status } from "../api";
 import { messageTime, preview } from "../lib/format";
 import { Avatar } from "../ui/Avatar";
 import { Badges } from "../ui/Badges";
+import { GroupIcon } from "../ui/GroupIcon";
 import { StatusIcon, tickOf } from "../ui/StatusIcon";
 import { Profile } from "./Profile";
 import { ConnectionStatus } from "./ConnectionStatus";
@@ -16,7 +17,7 @@ import { QuickDrop } from "./QuickDrop";
 import { Nearby } from "./Nearby";
 import { RelayPage } from "./RelayAdmin";
 import { AddLink } from "./AddLink";
-import { groupChat, groupPreview } from "../lib/group";
+import { groupChat, groupPreviewParts } from "../lib/group";
 
 type View =
   | { kind: "chat"; root: string }
@@ -156,7 +157,26 @@ export function Main(props: { status: Status; refreshStatus: () => void }) {
         <Search contacts={contacts() ?? []} tick={tick()} open={(r) => setView({ kind: "chat", root: r })} searching={setSearching} />
         <div class="list" role="presentation" hidden={searching()}>
           <Group title="Wants to chat" tick={tick()} items={byState("requested_in")} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={(c) => c.note || "New contact request"} />
-          <Group title="Chats" tick={tick()} items={sorted()} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={(c) => (c.group ? groupPreview(c.group, preview(c.last && { ...c.last, outgoing: false })) : preview(c.last))} time />
+          <Group
+            title="Chats"
+            tick={tick()}
+            items={sorted()}
+            view={view()}
+            open={(r) => setView({ kind: "chat", root: r })}
+            sub={(c) => {
+              if (!c.group) return preview(c.last);
+              const p = groupPreviewParts(c.group, preview(c.last && { ...c.last, outgoing: false }));
+              return p.sender ? (
+                <>
+                  <span class="sub-sender">{p.sender}: </span>
+                  {p.text}
+                </>
+              ) : (
+                p.text
+              );
+            }}
+            time
+          />
           <Group title="Waiting for them to accept" tick={tick()} items={byState("requested_out")} view={view()} open={(r) => setView({ kind: "chat", root: r })} sub={() => "Request sent"} />
           <Show when={contacts() && contacts()!.length === 0}>
             <div class="empty">
@@ -271,7 +291,7 @@ function Group(props: {
   items: Contact[];
   view: View;
   open: (root: string) => void;
-  sub: (c: Contact) => string;
+  sub: (c: Contact) => JSX.Element;
   time?: boolean;
   tick: number;
 }) {
@@ -290,9 +310,12 @@ function Group(props: {
                 }
                 onClick={() => props.open(c.root_hex)}
               >
-                <Avatar root={c.root_hex} sha={c.avatar} name={c.name} tick={props.tick} />
+                <Avatar root={c.root_hex} sha={c.avatar} name={c.name} group={Boolean(c.group)} tick={props.tick} />
                 <span class="text">
                   <span class="name">
+                    <Show when={c.group}>
+                      <GroupIcon />
+                    </Show>
                     <span class="name-text">{c.name || "Unnamed"}</span>
                     <Badges bits={c.badges} />
                   </span>

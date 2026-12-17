@@ -99,6 +99,7 @@ export function SettingsPage(props: {
 
               <Show when={settings()}>{(s) => <Notifications settings={s()} />}</Show>
               <LastSeen />
+              <About />
 
               <Show when={settings()}>
                 {(s) => (
@@ -374,6 +375,22 @@ function LastSeen() {
       </Show>
       <p aria-live="polite" class="muted">
         {note()}
+      </p>
+    </section>
+  );
+}
+
+/** Which build this is, so a tester can say exactly what they are running. */
+function About() {
+  const [version] = createResource(api.appVersion);
+  return (
+    <section class="section" aria-labelledby="about-title">
+      <h3 id="about-title">About</h3>
+      <p>
+        Veasna Lite{" "}
+        <Show when={version()} fallback="(version unknown)">
+          {(v) => (v() === "0.0.0" ? "development build" : `version ${v()}`)}
+        </Show>
       </p>
     </section>
   );

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Versions are now plain numbers, 0.0.1, 0.0.2 and on: the last number goes up by 1 with every change merged. Settings → About shows which version you have. The old test pre-releases are gone.
 - Release builds of the Mac app run on a Mac the project owns, so they no longer wait for GitHub's busy Mac machines.
 - No size limit on files any more: a file is read, sent and saved a part at a time, so even a very large one never has to fit in memory. Forwarding a file no longer makes a second copy of it (veasna-core #66).
 - Big files: you can now send files up to 2 GB (was 64 MB). Files over 32 MB go in parts and carry on from where they stopped; a file on its way shows how many parts are here.

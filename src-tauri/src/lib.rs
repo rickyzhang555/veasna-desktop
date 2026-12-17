@@ -1189,6 +1189,13 @@ async fn resume_transfer(state: State<'_, App>, sha256_hex: String) -> Res<()> {
     Ok(())
 }
 
+/// This build's version, 0.0.N: N counts the merges to main (scripts/version.sh). A copy built
+/// from a working tree without stamping says 0.0.0.
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
 #[tauri::command]
 async fn open_url(url: String) -> Res<()> {
     links::open_external(&url)
@@ -1820,6 +1827,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_version,
             drop::drop_nearby,
             drop::drop_send,
             drop::drops,

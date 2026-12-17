@@ -66,10 +66,11 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # The DMG script skips its Finder window layout only when CI is "true". On the Mac mini
-          # runner CI was not set, so the script waited on Finder (an Automation permission nobody
-          # can grant there) and failed after two minutes.
-          CI: "true"
+          # tauri-action sets TAURI_BUNDLER_DMG_IGNORE_CI=true on macOS, which makes the DMG script lay
+          # out its window through Finder. On the Mac mini runner that waits on an Automation
+          # permission nobody can grant there, and fails after two minutes. "false" lets the
+          # bundler see CI=true and skip the Finder layout (the DMG then has no custom window layout).
+          TAURI_BUNDLER_DMG_IGNORE_CI: "false"
           # Where a new install fetches the signed relay list first (README, Relays).
           VEASNA_RELAY_LIST_URLS: ${{ vars.VEASNA_RELAY_LIST_URLS }}
         with:

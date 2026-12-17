@@ -261,6 +261,31 @@ export interface Settings {
   drop_folder?: string;
 }
 
+export interface TransferEvent {
+  sha256_hex: string;
+  direction: "send" | "receive";
+  done: number;
+  total: number;
+  bytes_per_sec: number;
+  state: "active" | "done" | "cancelled" | "failed";
+}
+
+export interface LinkPreview {
+  url: string;
+  domain: string;
+  title: string;
+  description: string;
+  site_name: string;
+}
+
+export interface StagedFileInfo {
+  path: string;
+  name: string;
+  size: number;
+  mime_type: string;
+  thumb_url: string | null;
+}
+
 export interface Connection {
   /** Connected to a relay: contacts on other networks can reach this computer. */
   online: boolean;
@@ -501,7 +526,35 @@ export const api = {
   editText: (rootHex: string, envId: string, text: string) => invoke<void>("edit_text", { rootHex, envId, text }),
   deleteMessage: (rootHex: string, envId: string) => invoke<void>("delete_message", { rootHex, envId }),
   react: (rootHex: string, envId: string, emoji: string) => invoke<void>("react", { rootHex, envId, emoji }),
-  sendFile: (rootHex: string, path: string) => invoke<Message>("send_file", { rootHex, path }),
+  sendFile: (rootHex: string, path: string, caption?: string | null, replyTo?: number | null) =>
+    invoke<Message>("send_file", { rootHex, path, caption: caption ?? null, replyTo: replyTo ?? null }),
+  sendFiles: (rootHex: string, paths: string[], caption?: string | null, replyTo?: number | null) =>
+    invoke<Message[]>("send_files", { rootHex, paths, caption: caption ?? null, replyTo: replyTo ?? null }),
+  sendFileBytes: (
+    rootHex: string,
+    dataB64: string,
+    fileName: string,
+    mimeType: string,
+    caption?: string | null,
+    replyTo?: number | null,
+  ) =>
+    invoke<Message>("send_file_bytes", {
+      rootHex,
+      dataB64,
+      fileName,
+      mimeType,
+      caption: caption ?? null,
+      replyTo: replyTo ?? null,
+    }),
+  fileInfoPreview: (path: string) => invoke<StagedFileInfo>("file_info_preview", { path }),
+  pinMessage: (rootHex: string, messageId: number) => invoke<void>("pin_message", { rootHex, messageId }),
+  unpinMessage: (rootHex: string, messageId: number) => invoke<void>("unpin_message", { rootHex, messageId }),
+  pinnedMessages: (rootHex: string) => invoke<Message[]>("pinned_messages", { rootHex }),
+  cancelTransfer: (sha256Hex: string) => invoke<void>("cancel_transfer", { sha256Hex }),
+  resumeTransfer: (sha256Hex: string) => invoke<void>("resume_transfer", { sha256Hex }),
+  openUrl: (url: string) => invoke<void>("open_url", { url }),
+  fetchLinkPreview: (url: string) => invoke<LinkPreview>("fetch_link_preview", { url }),
+  onTransfer: (f: (e: TransferEvent) => void): Promise<UnlistenFn> => listen<TransferEvent>("transfer", (e) => f(e.payload)),
   saveFile: (messageId: number, path: string) => invoke<void>("save_file", { messageId, path }),
   /** A picture file as a data URL; with `side`, scaled so its longer side is about that many pixels. */
   picture: (messageId: number, side?: number) => invoke<string | null>("picture", { messageId, side: side ?? null }),

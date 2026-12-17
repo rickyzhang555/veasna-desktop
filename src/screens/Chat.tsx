@@ -1,12 +1,15 @@
-// One chat: its messages, and the composer. A pending request shows accept / block instead.
-import { createEffect, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+// One chat: its messages, pinned bar, staged attachments, drag-drop, and the composer.
+// A pending request shows accept / block instead.
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { albumLabel, albumOf, columns, rows } from "../lib/album";
-import { api, errorText, type Contact, type Message } from "../api";
-import { humanSize, messageTime } from "../lib/format";
+import { api, errorText, type Contact, type FileInfo, type Message, type TransferEvent } from "../api";
+import { humanSize, humanSpeed, messageTime } from "../lib/format";
 import { directNote, onItsWay } from "../lib/files";
 import { Avatar } from "../ui/Avatar";
 import { Badges } from "../ui/Badges";
+import { RichText } from "../ui/RichText";
 import { StatusIcon, tickOf } from "../ui/StatusIcon";
 import { Recorder, VoicePlayer } from "../ui/Voice";
 import { Forward } from "./Forward";
@@ -15,6 +18,11 @@ import { statusLine, type ContactStatus } from "../lib/status";
 import { Loads, sideFor, whenNear } from "../lib/lazy";
 
 const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
+const MAX_STAGED = 10;
+
+type StagedItem =
+  | { id: number; kind: "path"; path: string; name: string; size: number; mime_type: string; thumb_url: string | null }
+  | { id: number; kind: "blob"; name: string; size: number; mime_type: string; dataB64: string; thumb_url: string | null };
 
 /** Pictures open a few at a time, only near the screen (lib/lazy.ts). */
 const loads = new Loads();
@@ -74,6 +82,27 @@ function lazyPicture(id: () => number | false, box: () => HTMLElement | undefine
   return [src, shown] as const;
 }
 
+function fileToBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = typeof reader.result === "string" ? reader.result : "";
+      const comma = res.indexOf(",");
+      resolve(comma >= 0 ? res.slice(comma + 1) : res);
+    };
+    reader.onerror = () => reject(new Error("Could not read the pasted file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function snippetOf(m: Message): string {
+  if (m.deleted) return "Message deleted";
+  if (m.voice) return "Voice message";
+  if (m.text.trim()) return m.text.trim().replace(/\s+/g, " ");
+  if (m.file) return m.file.file_name;
+  return "";
+}
+
 export function Chat(props: {
   contact: Contact;
   contacts: Contact[];
@@ -90,6 +119,8 @@ export function Chat(props: {
     return g ? senderName(g, m) : m.outgoing ? "You" : props.contact.name;
   };
   const [messages, { refetch }] = createResource(root, (r) => api.messages(r));
+  const [pinned, { refetch: refetchPinned }] = createResource(root, (r) => api.pinnedMessages(r));
+
   // PROTOCOL §9.8: online / last seen for a 1:1 chat, asked again every minute while it's open.
   const [status, setStatus] = createSignal<ContactStatus | undefined>();
   createEffect(
@@ -106,23 +137,48 @@ export function Chat(props: {
       onCleanup(() => clearInterval(t));
     }),
   );
+
   const [text, setText] = createSignal("");
   const [replyTo, setReplyTo] = createSignal<Message | null>(null);
   const [editing, setEditing] = createSignal<Message | null>(null);
   const [error, setError] = createSignal("");
   const [forwarding, setForwarding] = createSignal<Message | null>(null);
-  // The message whose actions (reply, react, edit, delete) are open.
+  // The message whose actions (reply, react, pin, edit, delete) are open.
   const [actionsFor, setActionsFor] = createSignal<number | null>(null);
   const [recording, setRecording] = createSignal(false);
+  const [flashId, setFlashId] = createSignal<number | null>(null);
+  const [pinIndex, setPinIndex] = createSignal(0);
+  const [staged, setStaged] = createSignal<StagedItem[]>([]);
+  const [sending, setSending] = createSignal(false);
+  const [dragging, setDragging] = createSignal(false);
+  const [transfers, setTransfers] = createSignal<Record<string, TransferEvent>>({});
+
+  let nextStageId = 1;
+  let flashTimer: ReturnType<typeof setTimeout> | undefined;
   let list: HTMLOListElement | undefined;
   let box: HTMLTextAreaElement | undefined;
 
-  // New events: reload this chat.
-  createEffect(on(() => props.tick, () => refetch(), { defer: true }));
-  // Keep the newest message in view.
+  const pinnedIds = createMemo(() => new Set((pinned() ?? []).map((m) => m.id)));
+  const activePin = createMemo(() => {
+    const listPins = pinned() ?? [];
+    if (listPins.length === 0) return null;
+    const idx = Math.min(pinIndex(), listPins.length - 1);
+    return { message: listPins[idx], index: idx, total: listPins.length };
+  });
+
+  // New events: reload this chat and its pins.
   createEffect(
-    on(messages, () => requestAnimationFrame(toBottom)),
+    on(
+      () => props.tick,
+      () => {
+        refetch();
+        refetchPinned();
+      },
+      { defer: true },
+    ),
   );
+  // Keep the newest message in view.
+  createEffect(on(messages, () => requestAnimationFrame(toBottom)));
   createEffect(
     on(root, () => {
       setText("");
@@ -131,8 +187,59 @@ export function Chat(props: {
       setError("");
       setForwarding(null);
       setRecording(false);
+      setFlashId(null);
+      setPinIndex(0);
+      clearStaged();
     }),
   );
+
+  // Live file transfer progress and cancellation events.
+  onMount(() => {
+    let stopTransfer: (() => void) | undefined;
+    void api
+      .onTransfer((ev) => {
+        setTransfers((prev) => {
+          const next = { ...prev };
+          if (ev.state === "done") {
+            delete next[ev.sha256_hex];
+          } else {
+            next[ev.sha256_hex] = ev;
+          }
+          return next;
+        });
+      })
+      .then((u) => {
+        stopTransfer = u;
+      });
+
+    // OS-level drag and drop onto the chat window.
+    let stopDrop: (() => void) | undefined;
+    void getCurrentWebview()
+      // eslint-disable-next-line solid/reactivity
+      .onDragDropEvent((ev) => {
+        if (props.contact.state !== "approved" || group()?.left) return;
+        const p = ev.payload;
+        if (p.type === "enter" || p.type === "over") {
+          setDragging(true);
+        } else if (p.type === "leave") {
+          setDragging(false);
+        } else if (p.type === "drop") {
+          setDragging(false);
+          if (p.paths.length > 0) void stagePaths(p.paths);
+        }
+      })
+      .then((u) => {
+        stopDrop = u;
+      })
+      .catch(() => {});
+
+    onCleanup(() => {
+      stopTransfer?.();
+      stopDrop?.();
+      if (flashTimer) clearTimeout(flashTimer);
+      clearStaged();
+    });
+  });
 
   // Read marks (PROTOCOL §4.5): only while this chat is on screen and the window is in front.
   const markRead = () => {
@@ -157,6 +264,22 @@ export function Chat(props: {
     if (list) list.scrollTop = list.scrollHeight;
   }
 
+  // Smoothly scroll to a quoted or pinned message and briefly highlight it.
+  const jumpTo = (targetId: number) => {
+    const all = messages() ?? [];
+    const found = all.find((m) => m.id === targetId);
+    const rowId = found?.album_id ? found.album_id : targetId;
+    const el = list?.querySelector<HTMLElement>(`#msg-${rowId}`);
+    if (!el) {
+      setError("That message is older than the messages currently shown.");
+      return;
+    }
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setFlashId(rowId);
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => setFlashId(null), 1600);
+  };
+
   // Reading the newest messages: pictures that open keep the bottom in view. Reading older
   // ones: a picture that opens above them doesn't move what is being read.
   let atBottom = true;
@@ -175,19 +298,170 @@ export function Chat(props: {
     try {
       await f();
       refetch();
+      refetchPinned();
       props.changed();
     } catch (e) {
       setError(errorText(e));
     }
   };
 
+  function clearStaged() {
+    for (const item of staged()) {
+      if (item.kind === "blob" && item.thumb_url?.startsWith("blob:")) {
+        URL.revokeObjectURL(item.thumb_url);
+      }
+    }
+    setStaged([]);
+  }
+
+  function removeStaged(id: number) {
+    setStaged((prev) => {
+      const target = prev.find((x) => x.id === id);
+      if (target?.kind === "blob" && target.thumb_url?.startsWith("blob:")) {
+        URL.revokeObjectURL(target.thumb_url);
+      }
+      return prev.filter((x) => x.id !== id);
+    });
+  }
+
+  const stagePaths = async (paths: string[]) => {
+    setError("");
+    const room = MAX_STAGED - staged().length;
+    if (room <= 0) {
+      setError(`You can attach at most ${MAX_STAGED} files at once.`);
+      return;
+    }
+    const chosen = paths.slice(0, room);
+    if (paths.length > room) {
+      setError(`Only the first ${MAX_STAGED} files were attached.`);
+    }
+    const added: StagedItem[] = [];
+    for (const p of chosen) {
+      try {
+        const info = await api.fileInfoPreview(p);
+        added.push({
+          id: nextStageId++,
+          kind: "path",
+          path: info.path,
+          name: info.name,
+          size: info.size,
+          mime_type: info.mime_type,
+          thumb_url: info.thumb_url,
+        });
+      } catch (e) {
+        setError(errorText(e));
+      }
+    }
+    if (added.length > 0) {
+      setStaged((prev) => [...prev, ...added]);
+      box?.focus();
+    }
+  };
+
+  const stageBlobs = async (files: File[]) => {
+    setError("");
+    const room = MAX_STAGED - staged().length;
+    if (room <= 0) {
+      setError(`You can attach at most ${MAX_STAGED} files at once.`);
+      return;
+    }
+    const added: StagedItem[] = [];
+    for (const f of files.slice(0, room)) {
+      if (f.size > 64 * 1024 * 1024) {
+        setError("That file is bigger than 64 MB, the most Veasna Lite can send.");
+        continue;
+      }
+      try {
+        const dataB64 = await fileToBase64(f);
+        const ext = f.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+        const name = f.name && f.name !== "image.png" ? f.name : `screenshot-${Date.now()}.${ext}`;
+        const thumb_url = f.type.startsWith("image/") ? URL.createObjectURL(f) : null;
+        added.push({
+          id: nextStageId++,
+          kind: "blob",
+          name,
+          size: f.size,
+          mime_type: f.type || "application/octet-stream",
+          dataB64,
+          thumb_url,
+        });
+      } catch (e) {
+        setError(errorText(e));
+      }
+    }
+    if (added.length > 0) {
+      setStaged((prev) => [...prev, ...added]);
+      box?.focus();
+    }
+  };
+
+  const onPaste = (e: ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].kind === "file") {
+        const f = items[i].getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void stageBlobs(files);
+    }
+  };
+
   const send = (e?: Event) => {
     e?.preventDefault();
+    if (sending()) return;
     const t = text();
-    if (!t.trim()) return;
+    const items = staged();
     const ed = editing();
+    if (!t.trim() && items.length === 0) return;
+
     const r = root();
     const reply = replyTo()?.id ?? null;
+
+    if (items.length > 0 && !ed) {
+      setSending(true);
+      void run(async () => {
+        try {
+          const caption = t.trim() || null;
+          const pathItems = items.filter((x): x is Extract<StagedItem, { kind: "path" }> => x.kind === "path");
+          const blobItems = items.filter((x): x is Extract<StagedItem, { kind: "blob" }> => x.kind === "blob");
+          let usedCaption = false;
+
+          if (pathItems.length > 0) {
+            await api.sendFiles(
+              r,
+              pathItems.map((x) => x.path),
+              caption,
+              reply,
+            );
+            usedCaption = true;
+          }
+          for (let i = 0; i < blobItems.length; i += 1) {
+            const b = blobItems[i];
+            const cap = !usedCaption && i === 0 ? caption : null;
+            const rep = !usedCaption && i === 0 ? reply : null;
+            await api.sendFileBytes(r, b.dataB64, b.name, b.mime_type, cap, rep);
+          }
+          for (const item of items) {
+            if (item.kind === "blob" && item.thumb_url?.startsWith("blob:")) {
+              URL.revokeObjectURL(item.thumb_url);
+            }
+          }
+          setStaged([]);
+          setText("");
+          setReplyTo(null);
+        } finally {
+          setSending(false);
+        }
+      });
+      return;
+    }
+
+    if (!t.trim()) return;
     void run(async () => {
       if (ed) await api.editText(r, ed.env_id, t);
       else await api.sendText(r, t, reply);
@@ -198,9 +472,12 @@ export function Chat(props: {
   };
 
   const attach = async () => {
-    const r = root();
-    const path = await open({ multiple: false, directory: false, title: "Send a file" });
-    if (typeof path === "string") void run(() => api.sendFile(r, path));
+    const picked = await open({ multiple: true, directory: false, title: "Send files or photos" });
+    if (typeof picked === "string") {
+      await stagePaths([picked]);
+    } else if (Array.isArray(picked) && picked.length > 0) {
+      await stagePaths(picked);
+    }
   };
 
   const saveAs = async (m: Message) => {
@@ -210,10 +487,30 @@ export function Chat(props: {
     }
   };
 
+  const togglePin = (m: Message) => {
+    const r = root();
+    const isPinned = pinnedIds().has(m.id);
+    setActionsFor(null);
+    void run(() => (isPinned ? api.unpinMessage(r, m.id) : api.pinMessage(r, m.id)));
+  };
+
+  const cancelTransfer = (sha: string) => {
+    void api.cancelTransfer(sha);
+  };
+
+  const retryTransfer = (sha: string) => {
+    setTransfers((prev) => {
+      const next = { ...prev };
+      delete next[sha];
+      return next;
+    });
+    void api.resumeTransfer(sha);
+  };
+
   const byId = (id: number | null) => (id == null ? undefined : messages()?.find((m) => m.id === id));
 
   return (
-    <>
+    <div class="chat-shell" classList={{ "is-dragging": dragging() }}>
       <header>
         <div class="row">
           <button class="icon" aria-label="Back to chats" onClick={() => props.back()}>
@@ -238,6 +535,46 @@ export function Chat(props: {
         </div>
         <button onClick={() => props.openProfile()}>{group() ? "Group" : "Profile"}</button>
       </header>
+
+      <Show when={props.contact.state === "approved" && activePin()}>
+        {(ap) => (
+          <div class="pin-bar" role="region" aria-label="Pinned message">
+            <button
+              type="button"
+              class="pin-jump"
+              onClick={() => jumpTo(ap().message.id)}
+              title="Jump to pinned message"
+            >
+              <span class="pin-label">
+                📌 Pinned{ap().total > 1 ? ` (${ap().index + 1}/${ap().total})` : ""}
+              </span>
+              <span class="pin-snippet">{snippetOf(ap().message)}</span>
+            </button>
+            <div class="pin-controls">
+              <Show when={ap().total > 1}>
+                <button
+                  type="button"
+                  class="icon pin-btn"
+                  aria-label="Next pinned message"
+                  title="Next pinned message"
+                  onClick={() => setPinIndex((i) => (i + 1) % ap().total)}
+                >
+                  ↓
+                </button>
+              </Show>
+              <button
+                type="button"
+                class="icon pin-btn"
+                aria-label="Unpin this message"
+                title="Unpin"
+                onClick={() => void run(() => api.unpinMessage(root(), ap().message.id))}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        )}
+      </Show>
 
       <Show when={props.contact.state === "requested_in"}>
         <div class="empty">
@@ -271,27 +608,65 @@ export function Chat(props: {
       </Show>
 
       <Show when={props.contact.state === "approved"}>
-        <ol class="messages" ref={list} onScroll={onScroll} aria-label={group() ? `Messages in ${props.contact.name}` : `Messages with ${props.contact.name}`} aria-live="polite">
+        <ol
+          class="messages"
+          ref={list}
+          onScroll={onScroll}
+          aria-label={group() ? `Messages in ${props.contact.name}` : `Messages with ${props.contact.name}`}
+          aria-live="polite"
+        >
           <Show when={messages()?.length === 0}>
             <li class="empty muted">No messages yet. Say hello.</li>
           </Show>
           <For each={rows(messages() ?? [])}>
             {(m) => (
-              <li class="msg" classList={{ out: m.outgoing }}>
+              <li id={`msg-${m.id}`} class="msg" classList={{ out: m.outgoing, flash: flashId() === m.id }}>
                 <Show when={group() && !m.outgoing} fallback={<span class="visually-hidden">{from(m)}:</span>}>
                   <div class="sender">{from(m)}</div>
                 </Show>
                 <Show when={byId(m.reply_to_id)}>
-                  {(q) => <div class="quote">{q().deleted ? "Message deleted" : q().voice ? "Voice message" : q().text || q().file?.file_name}</div>}
+                  {(q) => (
+                    <button
+                      type="button"
+                      class="quote"
+                      aria-label={`Jump to quoted message: ${snippetOf(q())}`}
+                      onClick={() => jumpTo(q().id)}
+                    >
+                      {snippetOf(q())}
+                    </button>
+                  )}
                 </Show>
                 <Show
                   when={m.deleted}
                   fallback={
                     <Show
                       when={m.album_id ? albumOf(messages() ?? [], m) : null}
-                      fallback={<Body m={m} root={root()} save={saveAs} loaded={pictureLoaded} changed={() => { refetch(); props.changed(); }} />}
+                      fallback={
+                        <Body
+                          m={m}
+                          root={root()}
+                          save={saveAs}
+                          loaded={pictureLoaded}
+                          transfers={transfers()}
+                          onCancelTransfer={cancelTransfer}
+                          onRetryTransfer={retryTransfer}
+                          changed={() => {
+                            refetch();
+                            props.changed();
+                          }}
+                        />
+                      }
                     >
-                      {(items) => <Album items={items()} save={saveAs} loaded={pictureLoaded} />}
+                      {(items) => (
+                        <Album
+                          items={items()}
+                          save={saveAs}
+                          loaded={pictureLoaded}
+                          transfers={transfers()}
+                          onCancelTransfer={cancelTransfer}
+                          onRetryTransfer={retryTransfer}
+                        />
+                      )}
                     </Show>
                   }
                 >
@@ -303,6 +678,11 @@ export function Chat(props: {
                   </div>
                 </Show>
                 <div class="meta">
+                  <Show when={pinnedIds().has(m.id)}>
+                    <span title="Pinned" aria-label="Pinned">
+                      📌
+                    </span>
+                  </Show>
                   <Show when={m.edited && !m.deleted}>
                     <span>edited</span>
                   </Show>
@@ -323,19 +703,50 @@ export function Chat(props: {
                 </div>
                 <Show when={!m.deleted && actionsFor() === m.id}>
                   <div class="actions" role="group" aria-label="Message actions">
-                    <button onClick={() => { setEditing(null); setReplyTo(m); setActionsFor(null); box?.focus(); }}>
+                    <button
+                      onClick={() => {
+                        setEditing(null);
+                        setReplyTo(m);
+                        setActionsFor(null);
+                        box?.focus();
+                      }}
+                    >
                       Reply
                     </button>
                     <For each={REACTIONS}>
                       {(r) => (
-                        <button onClick={() => { setActionsFor(null); void run(() => api.react(root(), m.env_id, r)); }} aria-label={`React with ${r}`}>
+                        <button
+                          onClick={() => {
+                            setActionsFor(null);
+                            void run(() => api.react(root(), m.env_id, r));
+                          }}
+                          aria-label={`React with ${r}`}
+                        >
                           {r}
                         </button>
                       )}
                     </For>
-                    <button onClick={() => { setActionsFor(null); setForwarding(m); }}>Forward</button>
+                    <button onClick={() => togglePin(m)}>{pinnedIds().has(m.id) ? "Unpin" : "Pin"}</button>
+                    <button
+                      onClick={() => {
+                        setActionsFor(null);
+                        setForwarding(m);
+                      }}
+                    >
+                      Forward
+                    </button>
                     <Show when={m.outgoing && !m.file}>
-                      <button onClick={() => { setReplyTo(null); setEditing(m); setText(m.text); setActionsFor(null); box?.focus(); }}>Edit</button>
+                      <button
+                        onClick={() => {
+                          setReplyTo(null);
+                          setEditing(m);
+                          setText(m.text);
+                          setActionsFor(null);
+                          box?.focus();
+                        }}
+                      >
+                        Edit
+                      </button>
                     </Show>
                     <Show when={m.outgoing}>
                       <button
@@ -357,6 +768,13 @@ export function Chat(props: {
             )}
           </For>
         </ol>
+
+        <Show when={dragging()}>
+          <div class="drop-overlay" aria-live="polite">
+            <div class="drop-overlay-box">Drop files or photos here to attach</div>
+          </div>
+        </Show>
+
         <Show when={forwarding()}>
           {(m) => (
             <Forward
@@ -372,11 +790,65 @@ export function Chat(props: {
         <Show when={replyTo() || editing()}>
           <div class="replying">
             <span>
-              {editing() ? "Editing your message" : `Replying to: ${replyTo()?.text || replyTo()?.file?.file_name || ""}`}
+              {editing() ? "Editing your message" : `Replying to: ${replyTo() ? snippetOf(replyTo()!) : ""}`}
             </span>
-            <button onClick={() => { setReplyTo(null); setEditing(null); setText(""); }}>Cancel</button>
+            <button
+              onClick={() => {
+                setReplyTo(null);
+                setEditing(null);
+                setText("");
+              }}
+            >
+              Cancel
+            </button>
           </div>
         </Show>
+
+        <Show when={staged().length > 0}>
+          <div class="staged-tray" role="region" aria-label="Attached files ready to send">
+            <div class="staged-list">
+              <For each={staged()}>
+                {(item) => (
+                  <div class="staged-item">
+                    <Show
+                      when={item.thumb_url}
+                      fallback={
+                        <div class="staged-icon" aria-hidden="true">
+                          📎
+                        </div>
+                      }
+                    >
+                      {(src) => <img class="staged-thumb" src={src()} alt={item.name} />}
+                    </Show>
+                    <div class="staged-meta">
+                      <span class="staged-name" title={item.name}>
+                        {item.name}
+                      </span>
+                      <span class="muted staged-size">{humanSize(item.size)}</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="staged-remove"
+                      aria-label={`Remove ${item.name}`}
+                      onClick={() => removeStaged(item.id)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+              </For>
+            </div>
+            <div class="staged-head">
+              <span class="muted">
+                {staged().length === 1 ? "1 attachment" : `${staged().length} attachments`}
+              </span>
+              <button type="button" class="link" onClick={clearStaged}>
+                Clear all
+              </button>
+            </div>
+          </div>
+        </Show>
+
         <Show when={error()}>
           <p class="error status-line" role="alert">
             {error()}
@@ -403,57 +875,170 @@ export function Chat(props: {
           <p class="muted status-line">You left this group, so you can't write here.</p>
         </Show>
         <Show when={!recording() && !group()?.left}>
-        <form class="composer" onSubmit={send}>
-          <button type="button" class="icon" aria-label="Send a file" title="Send a file" onClick={attach}>
-            📎
-          </button>
-          <label for="composer" class="visually-hidden">
-            Message
-          </label>
-          <textarea
-            id="composer"
-            ref={box}
-            rows={1}
-            placeholder="Write a message"
-            value={text()}
-            onInput={(e) => setText(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.isComposing) send(e);
-              if (e.key === "Escape") { setReplyTo(null); setEditing(null); }
-            }}
-          />
-          <Show
-            when={text().trim() || editing()}
-            fallback={
-              <button
-                type="button"
-                class="icon"
-                aria-label="Record a voice message"
-                title="Record a voice message"
-                onClick={() => {
-                  setError("");
-                  setReplyTo(null);
-                  setRecording(true);
-                }}
-              >
-                🎤
-              </button>
-            }
-          >
-            <button type="submit" class="primary" disabled={!text().trim()}>
-              {editing() ? "Save" : "Send"}
+          <form class="composer" onSubmit={send}>
+            <button
+              type="button"
+              class="icon"
+              aria-label="Send files or photos"
+              title="Send files or photos (or drag & drop, or paste a screenshot)"
+              onClick={() => void attach()}
+            >
+              📎
             </button>
-          </Show>
-        </form>
+            <label for="composer" class="visually-hidden">
+              Message
+            </label>
+            <textarea
+              id="composer"
+              ref={box}
+              rows={1}
+              placeholder={staged().length > 0 ? "Add a caption (optional)…" : "Write a message"}
+              value={text()}
+              onInput={(e) => setText(e.currentTarget.value)}
+              onPaste={onPaste}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.isComposing) send(e);
+                if (e.key === "Escape") {
+                  setReplyTo(null);
+                  setEditing(null);
+                }
+              }}
+            />
+            <Show
+              when={text().trim() || editing() || staged().length > 0}
+              fallback={
+                <button
+                  type="button"
+                  class="icon"
+                  aria-label="Record a voice message"
+                  title="Record a voice message"
+                  onClick={() => {
+                    setError("");
+                    setReplyTo(null);
+                    setRecording(true);
+                  }}
+                >
+                  🎤
+                </button>
+              }
+            >
+              <button
+                type="submit"
+                class="primary"
+                disabled={sending() || (!text().trim() && staged().length === 0)}
+              >
+                {sending() ? "Sending…" : editing() ? "Save" : "Send"}
+              </button>
+            </Show>
+          </form>
         </Show>
       </Show>
-    </>
+    </div>
   );
 }
 
-function Body(props: { m: Message; root: string; save: (m: Message) => void; loaded: Loaded; changed: () => void }) {
+function TransferStatus(props: {
+  sha: string;
+  file: FileInfo;
+  transfer: TransferEvent | undefined;
+  onCancel: (sha: string) => void;
+  onRetry: (sha: string) => void;
+}) {
+  const pct = () => {
+    const t = props.transfer;
+    if (!t || t.total <= 0) return 0;
+    return Math.min(100, Math.round((t.done / t.total) * 100));
+  };
+
   return (
-    <Show when={props.m.voice} fallback={<FileBody m={props.m} save={props.save} loaded={props.loaded} />}>
+    <Show when={props.transfer || !props.file.available}>
+      <div class="transfer-box">
+        <Show
+          when={props.transfer?.state === "active"}
+          fallback={
+            <Show
+              when={props.transfer?.state === "cancelled"}
+              fallback={
+                <Show
+                  when={props.transfer?.state === "failed"}
+                  fallback={
+                    <Show when={!props.file.available}>
+                      <div class="row transfer-row">
+                        <span class="muted">{onItsWay(props.file)}</span>
+                        <Show when={props.sha}>
+                          <button type="button" class="transfer-btn" onClick={() => props.onCancel(props.sha)}>
+                            Cancel
+                          </button>
+                        </Show>
+                      </div>
+                    </Show>
+                  }
+                >
+                  <div class="row transfer-row">
+                    <span class="muted">Transfer interrupted.</span>
+                    <button type="button" class="transfer-btn" onClick={() => props.onRetry(props.sha)}>
+                      Retry
+                    </button>
+                  </div>
+                </Show>
+              }
+            >
+              <div class="row transfer-row">
+                <span class="muted">Transfer cancelled.</span>
+                <button type="button" class="transfer-btn" onClick={() => props.onRetry(props.sha)}>
+                  Retry
+                </button>
+              </div>
+            </Show>
+          }
+        >
+          <div class="transfer-progress-wrap">
+            <progress class="transfer-progress" value={props.transfer?.done ?? 0} max={Math.max(1, props.transfer?.total ?? 1)} />
+            <div class="row transfer-row">
+              <span class="muted transfer-stats">
+                {props.transfer?.direction === "send" ? "Sending" : "Receiving"} {pct()}%
+                {props.transfer && props.transfer.total > 0
+                  ? ` · ${humanSize(props.transfer.done)} / ${humanSize(props.transfer.total)}`
+                  : ""}
+                {props.transfer && humanSpeed(props.transfer.bytes_per_sec)
+                  ? ` · ${humanSpeed(props.transfer.bytes_per_sec)}`
+                  : ""}
+              </span>
+              <button type="button" class="transfer-btn" onClick={() => props.onCancel(props.sha)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+function Body(props: {
+  m: Message;
+  root: string;
+  save: (m: Message) => void;
+  loaded: Loaded;
+  transfers: Record<string, TransferEvent>;
+  onCancelTransfer: (sha: string) => void;
+  onRetryTransfer: (sha: string) => void;
+  changed: () => void;
+}) {
+  return (
+    <Show
+      when={props.m.voice}
+      fallback={
+        <FileBody
+          m={props.m}
+          save={props.save}
+          loaded={props.loaded}
+          transfers={props.transfers}
+          onCancelTransfer={props.onCancelTransfer}
+          onRetryTransfer={props.onRetryTransfer}
+        />
+      }
+    >
       {(v) => (
         <VoicePlayer
           duration={v().duration_ms}
@@ -472,15 +1057,38 @@ function Body(props: { m: Message; root: string; save: (m: Message) => void; loa
 }
 
 /** Photos and videos sent together, as one grid with the caption under it; each tile saves its file. */
-function Album(props: { items: Message[]; save: (m: Message) => void; loaded: Loaded }) {
+function Album(props: {
+  items: Message[];
+  save: (m: Message) => void;
+  loaded: Loaded;
+  transfers: Record<string, TransferEvent>;
+  onCancelTransfer: (sha: string) => void;
+  onRetryTransfer: (sha: string) => void;
+}) {
+  const activeTransfer = () => {
+    for (const m of props.items) {
+      const sha = m.file?.sha256_hex;
+      if (sha && props.transfers[sha]) return { sha, file: m.file!, ev: props.transfers[sha] };
+    }
+    return null;
+  };
   return (
     <>
-      <ul class="album" aria-label={albumLabel(props.items)} style={{ "grid-template-columns": `repeat(${columns(props.items.length)}, 1fr)` }}>
+      <ul
+        class="album"
+        aria-label={albumLabel(props.items)}
+        style={{ "grid-template-columns": `repeat(${columns(props.items.length)}, 1fr)` }}
+      >
         <For each={props.items}>
           {(m) => {
             const video = () => !!m.file?.mime_type.startsWith("video/");
             let tile: HTMLButtonElement | undefined;
-            const [pic, shown] = lazyPicture(() => (m.file?.available && !video() ? m.id : false), () => tile, 160, props.loaded);
+            const [pic, shown] = lazyPicture(
+              () => (m.file?.available && !video() ? m.id : false),
+              () => tile,
+              160,
+              props.loaded,
+            );
             const name = () => m.file?.file_name ?? "";
             return (
               <li>
@@ -501,19 +1109,47 @@ function Album(props: { items: Message[]; save: (m: Message) => void; loaded: Lo
           }}
         </For>
       </ul>
-      <Show when={props.items[0]?.text}>{(t) => <div style={{ "white-space": "pre-wrap" }}>{t()}</div>}</Show>
+      <Show when={activeTransfer()}>
+        {(at) => (
+          <TransferStatus
+            sha={at().sha}
+            file={at().file}
+            transfer={at().ev}
+            onCancel={props.onCancelTransfer}
+            onRetry={props.onRetryTransfer}
+          />
+        )}
+      </Show>
+      <Show when={props.items[0]?.text}>
+        {(t) => (
+          <div class="caption">
+            <RichText text={t()} />
+          </div>
+        )}
+      </Show>
     </>
   );
 }
 
-function FileBody(props: { m: Message; save: (m: Message) => void; loaded: Loaded }) {
+function FileBody(props: {
+  m: Message;
+  save: (m: Message) => void;
+  loaded: Loaded;
+  transfers: Record<string, TransferEvent>;
+  onCancelTransfer: (sha: string) => void;
+  onRetryTransfer: (sha: string) => void;
+}) {
   const f = () => props.m.file;
+  const transfer = () => {
+    const sha = f()?.sha256_hex;
+    return sha ? props.transfers[sha] : undefined;
+  };
   let part: HTMLDivElement | undefined;
   // lazyPicture reads `id` inside its own effect, and `loaded` only when a picture has opened.
   // eslint-disable-next-line solid/reactivity
   const [pic, shown] = lazyPicture(() => (f()?.available && f()?.mime_type.startsWith("image/") ? props.m.id : false), () => part, 320, (el, before) => props.loaded(el, before));
   return (
-    <Show when={f()} fallback={<div style={{ "white-space": "pre-wrap" }}>{props.m.text}</div>}>
+    <Show when={f()} fallback={<RichText text={props.m.text} />}>
       {(file) => (
         <div ref={part}>
           <Show when={pic()}>{(src) => <img src={src()} alt={`Picture: ${file().file_name}`} decoding="async" onLoad={shown} />}</Show>
@@ -521,7 +1157,14 @@ function FileBody(props: { m: Message; save: (m: Message) => void; loaded: Loade
             <span>📎 {file().file_name}</span>
             <span class="muted">{humanSize(file().size)}</span>
           </div>
-          <Show when={file().available} fallback={<p class="muted">{onItsWay(file())}</p>}>
+          <TransferStatus
+            sha={file().sha256_hex}
+            file={file()}
+            transfer={transfer()}
+            onCancel={props.onCancelTransfer}
+            onRetry={props.onRetryTransfer}
+          />
+          <Show when={file().available}>
             <button onClick={() => props.save(props.m)}>Save…</button>
           </Show>
           <Show when={directNote(props.m)}>
@@ -534,7 +1177,9 @@ function FileBody(props: { m: Message; save: (m: Message) => void; loaded: Loade
           </Show>
           {/* The caption sent with a photo or file (Nokor IM sends one in `text`). */}
           <Show when={props.m.text.trim()}>
-            <div class="caption" style={{ "white-space": "pre-wrap", "margin-top": "0.5rem" }}>{props.m.text}</div>
+            <div class="caption" style={{ "margin-top": "0.5rem" }}>
+              <RichText text={props.m.text} />
+            </div>
           </Show>
         </div>
       )}

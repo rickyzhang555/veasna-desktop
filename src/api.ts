@@ -552,6 +552,7 @@ export const api = {
   pinnedMessages: (rootHex: string) => invoke<Message[]>("pinned_messages", { rootHex }),
   cancelTransfer: (sha256Hex: string) => invoke<void>("cancel_transfer", { sha256Hex }),
   resumeTransfer: (sha256Hex: string) => invoke<void>("resume_transfer", { sha256Hex }),
+  appVersion: () => invoke<string>("app_version"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   fetchLinkPreview: (url: string) => invoke<LinkPreview>("fetch_link_preview", { url }),
   onTransfer: (f: (e: TransferEvent) => void): Promise<UnlistenFn> => listen<TransferEvent>("transfer", (e) => f(e.payload)),

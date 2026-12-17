@@ -1,15 +1,11 @@
 name: Release
 
 # Builds the installers for Windows, macOS and Linux and publishes them as a GitHub release.
-# A tag like v0.0.1-test.1 (anything with a hyphen) makes a pre-release for testing.
+# The version is 0.0.N: N goes up by 1 with every merge to main (scripts/version.sh).
 on:
-  push:
-    tags: ["v*"]
+  # Run by hand from main: builds main as release v0.0.N, where N counts the merges to main
+  # (scripts/version.sh), and publishes it.
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Tag to build and publish, e.g. v0.0.1-test.2 (created from the chosen branch)"
-        required: true
 
 permissions:
   contents: write
@@ -39,6 +35,17 @@ jobs:
     runs-on: ${{ startsWith(matrix.os, '[') && fromJSON(matrix.os) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version counts main's merges
+      - name: Version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then echo "Run the release from main." >&2; exit 1; fi
+          echo "VERSION=$(./scripts/stamp-version.sh)" >> "$GITHUB_ENV"
+      - name: Unmount disk images a stopped build left behind
+        # A DMG build that was stopped keeps its scratch image mounted, and the next one then fails.
+        if: runner.os == 'macOS'
+        run: for v in /Volumes/dmg.*; do [ -d "$v" ] && hdiutil detach -force "$v" || true; done
       - name: System libraries for Tauri
         if: runner.os == 'Linux'
         run: |
@@ -61,10 +68,10 @@ jobs:
           # Where a new install fetches the signed relay list first (README, Relays).
           VEASNA_RELAY_LIST_URLS: ${{ vars.VEASNA_RELAY_LIST_URLS }}
         with:
-          tagName: ${{ inputs.tag || github.ref_name }}
-          releaseName: "Veasna Lite ${{ inputs.tag || github.ref_name }}"
+          tagName: v${{ env.VERSION }}
+          releaseName: "Veasna Lite ${{ env.VERSION }}"
           releaseBody: |
-            A test build of Veasna Messenger Lite for desktops. It is **not signed** yet, so your computer will warn you the first time:
+            Veasna Messenger Lite for desktops, version ${{ env.VERSION }}. It is **not signed** yet, so your computer will warn you the first time:
 
             - **macOS:** open the `.dmg`, drag Veasna Lite to Applications, then right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Veasna Lite.app"` in Terminal.
             - **Windows:** run the `-setup.exe`. If SmartScreen stops it, choose **More info**, then **Run anyway**.
@@ -72,5 +79,5 @@ jobs:
 
             Back up your 24 words: test builds may need a fresh account later.
           releaseDraft: false
-          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
+          prerelease: false
           args: ${{ matrix.args }}

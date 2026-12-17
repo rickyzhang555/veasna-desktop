@@ -416,6 +416,11 @@ button.large {
   text-overflow: ellipsis;
 }
 
+.list .sub-sender {
+  font-weight: 500;
+  color: var(--text);
+}
+
 .list .text {
   min-width: 0;
   flex: 1;
@@ -1021,6 +1026,19 @@ img.avatar {
   font-size: 2rem;
 }
 
+.avatar.group {
+  border-radius: 12px;
+}
+
+.avatar.lg.group {
+  border-radius: 24px;
+}
+
+.group-icon {
+  flex: none;
+  color: var(--text-2);
+}
+
 .badges {
   display: inline-flex;
   gap: 3px;
@@ -1225,6 +1243,13 @@ label.check.pick {
 
 label.check.pick:hover {
   background: var(--surface-2);
+}
+
+.pick-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
 @media (prefers-color-scheme: dark) {

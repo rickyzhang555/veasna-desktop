@@ -220,7 +220,7 @@ export function Chat(props: {
             ←
           </button>
           <button class="who" onClick={() => props.openProfile()} title={group() ? "Group name and people" : "View profile"}>
-            <Avatar root={root()} sha={props.contact.avatar} name={props.contact.name} tick={props.tick} />
+            <Avatar root={root()} sha={props.contact.avatar} name={props.contact.name} group={Boolean(group())} tick={props.tick} />
             <span class="who-text">
               <h2>
                 <span class="who-name-text">{props.contact.name || "Unnamed"}</span>

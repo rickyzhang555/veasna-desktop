@@ -2,6 +2,7 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { api, errorText, type Contact, type Message } from "../api";
 import { Avatar } from "../ui/Avatar";
+import { GroupIcon } from "../ui/GroupIcon";
 
 export function Forward(props: { message: Message; contacts: Contact[]; close: (sent: boolean) => void }) {
   const [picked, setPicked] = createSignal<string[]>([]);
@@ -53,8 +54,13 @@ export function Forward(props: { message: Message; contacts: Contact[]; close: (
               <li>
                 <label class="check pick">
                   <input type="checkbox" checked={picked().includes(c.root_hex)} onChange={() => toggle(c.root_hex)} />
-                  <Avatar root={c.root_hex} sha={c.avatar} name={c.name} />
-                  <span>{c.name || "Unnamed"}</span>
+                  <Avatar root={c.root_hex} sha={c.avatar} name={c.name} group={Boolean(c.group)} />
+                  <span class="pick-name">
+                    <Show when={c.group}>
+                      <GroupIcon />
+                    </Show>
+                    <span>{c.name || "Unnamed"}</span>
+                  </span>
                 </label>
               </li>
             )}

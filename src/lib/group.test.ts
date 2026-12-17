@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Group, Message } from "../api";
-import { groupChat, groupPreview, memberLine, senderName } from "./group";
+import { groupChat, groupPreview, groupPreviewParts, memberLine, senderName } from "./group";
 
 const msg = (o: Partial<Message>): Message => ({
   id: 1, env_id: "e", random_id: 0, outgoing: false, hlc_ms: 0, text: "hi", reply_to_id: null, edited: false,
@@ -32,5 +32,7 @@ describe("groups", () => {
     expect(groupChat(group()).state).toBe("approved");
     expect(groupChat(group({ left: true })).unread).toBe(0);
     expect(groupPreview(group({ last: msg({}) }), "hi")).toBe("Bob: hi");
+    expect(groupPreviewParts(group({ last: msg({}) }), "hi")).toEqual({ sender: "Bob", text: "hi" });
+    expect(groupPreviewParts(group(), "hi")).toEqual({ text: "3 people" });
   });
 });

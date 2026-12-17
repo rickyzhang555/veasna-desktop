@@ -32,8 +32,14 @@ export function senderName(g: Group, m: Message): string {
   return member?.name || m.sender_name || "Someone";
 }
 
+/** Structured preview of a group's last message so the UI can emphasize the sender name. */
+export function groupPreviewParts(g: Group, text: string): { sender?: string; text: string } {
+  if (!g.last) return { text: memberLine(g) };
+  return { sender: senderName(g, g.last), text };
+}
+
 /** Preview of a group's last message, with who wrote it. */
 export function groupPreview(g: Group, text: string): string {
-  if (!g.last) return memberLine(g);
-  return `${senderName(g, g.last)}: ${text}`;
+  const p = groupPreviewParts(g, text);
+  return p.sender ? `${p.sender}: ${p.text}` : p.text;
 }

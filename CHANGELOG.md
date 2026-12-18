@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Mac app is now signed with the project's Apple Developer ID and notarized by Apple, so it opens without the "unidentified developer" warning or any Terminal command.
 - The Mac app is back in releases: its disk image no longer waits for Finder on the build Mac.
 - Versions are now plain numbers, 0.0.1, 0.0.2 and on: the last number goes up by 1 with every change merged. Settings → About shows which version you have. The old test pre-releases are gone.
 - Release builds of the Mac app run on a Mac the project owns, so they no longer wait for GitHub's busy Mac machines.

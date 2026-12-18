@@ -63,9 +63,27 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # Mac signing: the Developer ID certificate lives in the build Mac's login keychain (never in
+      # a secret); only the App Store Connect notarization key comes from secrets, written to a
+      # private temp file for this job and removed at the end.
+      - name: Notarization key (macOS)
+        if: runner.os == 'macOS'
+        env:
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+        run: |
+          if [ -z "$APPLE_API_KEY_P8_BASE64" ]; then echo "::error::APPLE_API_KEY_P8_BASE64 is not set" >&2; exit 1; fi
+          umask 077
+          mkdir -p "$RUNNER_TEMP/notary"
+          printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 -D > "$RUNNER_TEMP/notary/AuthKey.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary/AuthKey.p8" >> "$GITHUB_ENV"
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # macOS only: Tauri signs with this Developer ID (hardened runtime), then notarizes and
+          # staples the app with the API key above.
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          APPLE_API_KEY: ${{ runner.os == 'macOS' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ runner.os == 'macOS' && secrets.APPLE_API_ISSUER_ID || '' }}
           # tauri-action sets TAURI_BUNDLER_DMG_IGNORE_CI=true on macOS, which makes the DMG script lay
           # out its window through Finder. On the Mac mini runner that waits on an Automation
           # permission nobody can grant there, and fails after two minutes. "false" lets the
@@ -77,13 +95,38 @@ jobs:
           tagName: v${{ env.VERSION }}
           releaseName: "Veasna Lite ${{ env.VERSION }}"
           releaseBody: |
-            Veasna Messenger Lite for desktops, version ${{ env.VERSION }}. It is **not signed** yet, so your computer will warn you the first time:
+            Veasna Messenger Lite for desktops, version ${{ env.VERSION }}.
 
-            - **macOS:** open the `.dmg`, drag Veasna Lite to Applications, then right-click it and choose **Open**. If macOS still refuses, run `xattr -dr com.apple.quarantine "/Applications/Veasna Lite.app"` in Terminal.
-            - **Windows:** run the `-setup.exe`. If SmartScreen stops it, choose **More info**, then **Run anyway**.
+            - **macOS:** open the `.dmg` and drag Veasna Lite to Applications. The Mac app is signed and notarized by Apple, so it opens without warnings.
+            - **Windows:** run the `-setup.exe`. It is not signed yet: if SmartScreen stops it, choose **More info**, then **Run anyway**.
             - **Linux:** use the `.AppImage` (make it executable first), or install the `.deb` or `.rpm`.
 
             Back up your 24 words: test builds may need a fresh account later.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+      # Tauri notarizes the app inside the disk image; this also notarizes and staples the .dmg
+      # itself, checks it with Gatekeeper, and replaces the uploaded copy.
+      - name: Notarize, staple and check the .dmg (macOS)
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          dmg="$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)"
+          app="$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app | head -n 1)"
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+          xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait --timeout 30m
+          xcrun stapler staple "$dmg"
+          spctl --assess --type open --context context:primary-signature -vv "$dmg"
+          spctl --assess --type execute -vv "$app"
+          # GitHub turns spaces in asset names into dots.
+          asset="$RUNNER_TEMP/$(basename "$dmg" | tr ' ' '.')"
+          cp "$dmg" "$asset"
+          gh release upload "v$VERSION" "$asset" --clobber
+      - name: Remove the notarization key (macOS)
+        if: always() && runner.os == 'macOS'
+        run: rm -rf "$RUNNER_TEMP/notary"

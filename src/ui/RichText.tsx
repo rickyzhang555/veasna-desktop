@@ -3,8 +3,29 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import { api, errorText, type LinkPreview } from "../api";
 import { extractUrls, parseMarkdown, type InlineToken } from "../lib/markdown";
+import { autoPreviews } from "../lib/previews";
 
-const previewCache = new Map<string, LinkPreview | "error">();
+const previewCache = new Map<string, LinkPreview | "error">;
+
+// Previews that load by themselves go out a few at a time, so a chat full of links doesn't ask
+// a site for all of them at once.
+const MAX_AT_ONCE = 3;
+const waiting: (() => void)[] = [];
+let inFlight = 0;
+
+function schedule(job: () => Promise<void>) {
+  const run = async () => {
+    inFlight += 1;
+    try {
+      await job();
+    } finally {
+      inFlight -= 1;
+      waiting.shift()?.();
+    }
+  };
+  if (inFlight < MAX_AT_ONCE) void run();
+  else waiting.push(run);
+}
 
 export function RichText(props: { text: string }) {
   const blocks = createMemo(() => parseMarkdown(props.text));
@@ -131,8 +152,16 @@ function LinkPreviewBox(props: { url: string }) {
   const [loading, setLoading] = createSignal(false);
   const [err, setErr] = createSignal("");
   const [dismissed, setDismissed] = createSignal(false);
+  /** Preview was pressed for this link: what that load returns is the one to show. */
+  const [asked, setAsked] = createSignal(false);
+
+  const show = (u: string, p: LinkPreview) => {
+    previewCache.set(u, p);
+    if (props.url === u && !dismissed()) setPreview(p);
+  };
 
   const load = async (u: string) => {
+    setAsked(true);
     const cached = previewCache.get(u);
     if (cached === "error") {
       setErr("No preview available.");
@@ -145,22 +174,36 @@ function LinkPreviewBox(props: { url: string }) {
     setLoading(true);
     setErr("");
     try {
-      const p = await api.fetchLinkPreview(u);
-      previewCache.set(u, p);
-      setPreview(p);
+      const p = await api.fetchLinkPreview(u, false);
+      if (!p) throw new Error("No preview available.");
+      show(u, p);
     } catch (e) {
       previewCache.set(u, "error");
-      setErr(errorText(e));
+      if (props.url === u) setErr(errorText(e));
     } finally {
       setLoading(false);
     }
   };
 
+  // A site on the app's built-in list loads by itself, so a contact can't learn that the link
+  // was opened. Every other link (and every link, once the setting is off) waits for Preview.
   createEffect(() => {
-    void props.url;
+    const u = props.url;
     setPreview(null);
     setErr("");
     setDismissed(false);
+    setAsked(false);
+    if (!autoPreviews()) return;
+    const cached = previewCache.get(u);
+    if (cached && cached !== "error") {
+      setPreview(cached);
+      return;
+    }
+    schedule(async () => {
+      // `null`: the site isn't on the list, or it didn't answer. The Preview button stays.
+      const p = await api.fetchLinkPreview(u, true).catch(() => null);
+      if (p && !asked()) show(u, p);
+    });
   });
 
   return (
@@ -191,6 +234,20 @@ function LinkPreviewBox(props: { url: string }) {
               onClick={() => void api.openUrl(p().url)}
               aria-label={`Open ${p().title || p().domain} in browser`}
             >
+              <Show when={p().image}>
+                {(src) => (
+                  <span class="link-preview-thumb">
+                    <img src={src()} alt="" width="640" height="360" />
+                    <Show when={p().video}>
+                      <span class="link-preview-play" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="22" height="22">
+                          <path d="M8 5v14l11-7z" fill="currentColor" />
+                        </svg>
+                      </span>
+                    </Show>
+                  </span>
+                )}
+              </Show>
               <span class="link-preview-site">{p().site_name || p().domain}</span>
               <Show when={p().title}>
                 <strong class="link-preview-title">{p().title}</strong>

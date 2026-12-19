@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pictures are sent smaller: at most 2048 px on the long side, as JPEG, without their tags (so without a location). Tick "Send the original file" under an attached picture to send it as it is.
+- After you save a file from a chat, the chat offers to open it with its usual app.
 - Appearance has two ready-made looks, Day Classic and Night Accent, that set light or dark mode and the accent colour together.
 - The time under a message now grows with the message size setting, together with the message text.
 - On a chat with a picture as its background, the note of an empty chat sits on its own soft card, so it stays readable.

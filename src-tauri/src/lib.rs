@@ -7,6 +7,7 @@ mod drop;
 mod inspect;
 mod links;
 mod nearby;
+mod photos;
 mod pictures;
 mod qr;
 mod relay_admin;
@@ -964,6 +965,12 @@ const MAX_VOICE: u64 = 64 * 1024 * 1024;
 /// Longest clipboard-pasted file held in memory to send.
 const MAX_PASTE: u64 = 64 * 1024 * 1024;
 
+/// What `send_files` has made of one file: a photo it drew again, or the file as it is.
+enum Ready {
+    Photo(photos::Photo),
+    File(veasna_core::files::SealedFile),
+}
+
 /// Sends a file the person picked in the open dialog, with optional caption and reply target.
 /// Any size: it is read, encrypted and stored one 32 MiB part at a time (PROTOCOL §5.3), never all
 /// in memory.
@@ -1010,11 +1017,13 @@ async fn send_file(
 
 /// Sends one or more files (e.g. a multi-photo album) with an optional caption on the first item.
 /// Any size: each file is read, encrypted and stored one 32 MiB part at a time (PROTOCOL §5.3).
+/// A picture that `as_file` leaves false goes as a photo, drawn again and smaller (`photos.rs`).
 #[tauri::command]
 async fn send_files(
     state: State<'_, App>,
     root_hex: String,
     paths: Vec<String>,
+    as_file: Vec<bool>,
     caption: Option<String>,
     reply_to: Option<i64>,
 ) -> Res<Vec<Message>> {
@@ -1043,11 +1052,16 @@ async fn send_files(
         let cap = if i == 0 { caption.as_deref() } else { None };
         let rep = if i == 0 { reply_to } else { None };
         tracing::debug!("send_files[{i}]: {name} ({len} bytes, {mime})");
+        // A photo goes as a smaller copy without its tags, unless the person asked for the file.
+        let keep_file = as_file.get(i).copied().unwrap_or(false);
         let n2 = node.clone();
-        let sealed = tauri::async_runtime::spawn_blocking(move || {
+        let ready = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(photo) = photos::from_file(&path, len, mime, keep_file) {
+                return Ok::<_, String>(Ready::Photo(photo));
+            }
             let mut f =
                 std::fs::File::open(&path).map_err(|_| "One of those files can't be opened.".to_string())?;
-            veasna_core::files::seal_file(
+            let sealed = veasna_core::files::seal_file(
                 &mut f,
                 len,
                 |sha, data| n2.core().store_own_blob(sha, data, now()),
@@ -1058,12 +1072,39 @@ async fn send_files(
                     "One of those files can't be read.".to_string()
                 }
                 e => plain(e),
-            })
+            })?;
+            Ok(Ready::File(sealed))
         })
         .await
         .map_err(|_| "One of those files can't be read.".to_string())??;
-        let res =
-            node.core().send_sealed_file_with_caption(&to, sealed, &name, mime, cap, rep, base_ms + i as i64);
+        if let Ready::Photo(photo) = &ready {
+            tracing::debug!(
+                "send_files[{i}]: goes as a photo, {}×{}, {} bytes",
+                photo.width,
+                photo.height,
+                photo.bytes.len()
+            );
+        }
+        let res = match ready {
+            Ready::Photo(photo) => node.core().send_file_with_caption(
+                &to,
+                &photo.bytes,
+                &photos::name_for(&name, &photo),
+                photo.mime,
+                cap,
+                rep,
+                base_ms + i as i64,
+            ),
+            Ready::File(sealed) => node.core().send_sealed_file_with_caption(
+                &to,
+                sealed,
+                &name,
+                mime,
+                cap,
+                rep,
+                base_ms + i as i64,
+            ),
+        };
         let due_n = node.core().due(now()).map(|d| d.len());
         tracing::debug!(
             "send_files[{i}] done: ok={} err={:?} due={due_n:?}",
@@ -1080,12 +1121,14 @@ async fn send_files(
 
 /// Sends a file from raw base64 bytes (e.g. a screenshot pasted from the clipboard).
 #[tauri::command]
+#[expect(clippy::too_many_arguments, reason = "a command: one parameter per field of the window's call")]
 async fn send_file_bytes(
     state: State<'_, App>,
     root_hex: String,
     data_b64: String,
     file_name: String,
     mime_type: String,
+    as_file: Option<bool>,
     caption: Option<String>,
     reply_to: Option<i64>,
 ) -> Res<Message> {
@@ -1103,6 +1146,15 @@ async fn send_file_bytes(
     }
     let name = if file_name.trim().is_empty() { "pasted-image.png".into() } else { file_name };
     let mime = if mime_type.trim().is_empty() { mime_of(&name).to_string() } else { mime_type };
+    // A photo goes as a smaller copy without its tags, unless the person asked for the file.
+    let (bytes, name, mime) = match photos::from_bytes(&bytes, &mime, as_file.unwrap_or(false)) {
+        Some(photo) => {
+            let name = photos::name_for(&name, &photo);
+            let mime = photo.mime.to_string();
+            (zeroize::Zeroizing::new(photo.bytes), name, mime)
+        }
+        None => (bytes, name, mime),
+    };
     let node = state.node().await?;
     let m = node
         .core()
@@ -1128,6 +1180,8 @@ struct StagedFileInfo {
     size: u64,
     mime_type: String,
     thumb_url: Option<String>,
+    /// A picture the app sends as a photo (drawn again, smaller) unless the person asks for the file.
+    photo: bool,
 }
 
 #[tauri::command]
@@ -1154,7 +1208,8 @@ async fn file_info_preview(path: String) -> Res<StagedFileInfo> {
     } else {
         None
     };
-    Ok(StagedFileInfo { path, name, size, mime_type: mime.to_string(), thumb_url })
+    let photo = photos::is_photo(mime) && size <= photos::MAX_INPUT;
+    Ok(StagedFileInfo { path, name, size, mime_type: mime.to_string(), thumb_url, photo })
 }
 
 #[tauri::command]
@@ -1210,6 +1265,27 @@ fn app_version(app: AppHandle) -> String {
 #[tauri::command]
 async fn open_url(url: String) -> Res<()> {
     links::open_external(&url)
+}
+
+/// Opens a file the person saved, with the system's default app for it.
+#[tauri::command]
+async fn open_path(path: String) -> Res<()> {
+    let path = PathBuf::from(path);
+    let meta = std::fs::metadata(&path).map_err(|_| "That file isn't there any more.".to_string())?;
+    if !meta.is_file() {
+        return Err("That isn't a file.".into());
+    }
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg(&path).status();
+    #[cfg(target_os = "windows")]
+    let status =
+        std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler"]).arg(&path).status();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = std::process::Command::new("xdg-open").arg(&path).status();
+    match status {
+        Ok(st) if st.success() => Ok(()),
+        _ => Err("Could not open that file.".into()),
+    }
 }
 
 /// A link's card. With `automatic` on, only a site on the app's built-in list is asked, and
@@ -1925,6 +2001,7 @@ pub fn run() {
             cancel_transfer,
             resume_transfer,
             open_url,
+            open_path,
             fetch_link_preview,
             save_file,
             picture,

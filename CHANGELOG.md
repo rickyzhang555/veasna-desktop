@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Appearance has two ready-made looks, Day Classic and Night Accent, that set light or dark mode and the accent colour together.
+- The time under a message now grows with the message size setting, together with the message text.
+- On a chat with a picture as its background, the note of an empty chat sits on its own soft card, so it stays readable.
+- A picture that cannot become a background says why, on a line under the tiles. A background that could not be loaded or saved says so too.
 - Link previews: a link to a well-known site (YouTube, Wikipedia, GitHub, X, Facebook, Instagram, TikTok, and Google search and Maps pages) now shows its card by itself, with a picture and, for a video, a play button. Any other link still waits for Preview, and Settings → *Link previews* turns the automatic ones off. Only a site's own picture hosts are asked for a picture, and a site that sends the link on to another site gets no preview. This also repairs the Preview button, which could not load anything because the app's web request lacked its security settings (#42).
 - The Mac app is now signed with the project's Apple Developer ID and notarized by Apple, so it opens without the "unidentified developer" warning or any Terminal command.
 - The Mac app is back in releases: its disk image no longer waits for Finder on the build Mac.

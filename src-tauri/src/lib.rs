@@ -11,6 +11,7 @@ mod photos;
 mod pictures;
 mod qr;
 mod relay_admin;
+mod saved;
 mod settings;
 mod vault;
 mod words;
@@ -78,6 +79,8 @@ pub struct App {
     link_offer: Mutex<Option<veasna_core::net::LinkOffer>>,
     /// The Nearby run, while it is on (PROTOCOL §6.6).
     nearby: std::sync::Mutex<Option<Arc<veasna_core::nearby::Nearby>>>,
+    /// Files saved from chats: the only ones the chat's Open opens.
+    saved: saved::Saved,
 }
 
 impl App {
@@ -1267,10 +1270,14 @@ async fn open_url(url: String) -> Res<()> {
     links::open_external(&url)
 }
 
-/// Opens a file the person saved, with the system's default app for it.
+/// Opens a file the person saved from a chat, with the system's default app for it. Any other
+/// path is refused, so the window can't open just anything on this computer.
 #[tauri::command]
-async fn open_path(path: String) -> Res<()> {
+async fn open_path(state: State<'_, App>, path: String) -> Res<()> {
     let path = PathBuf::from(path);
+    if !state.saved.has(&path) {
+        return Err("Only a file you saved from a chat can be opened here.".into());
+    }
     let meta = std::fs::metadata(&path).map_err(|_| "That file isn't there any more.".to_string())?;
     if !meta.is_file() {
         return Err("That isn't a file.".into());
@@ -1300,6 +1307,7 @@ async fn fetch_link_preview(url: String, automatic: bool) -> Res<Option<links::L
 async fn save_file(state: State<'_, App>, message_id: i64, path: String) -> Res<()> {
     let node = state.node().await?;
     let plan = node.core().file_plan(message_id).map_err(plain)?;
+    let target = PathBuf::from(&path);
     // A part at a time, straight to disk (§5.3).
     tauri::async_runtime::spawn_blocking(move || {
         let mut out = std::fs::File::create(&path)
@@ -1316,10 +1324,15 @@ async fn save_file(state: State<'_, App>, message_id: i64, path: String) -> Res<
                 e => plain(e),
             }
         })?;
-        Ok(())
+        drop(out);
+        // It came from someone else: the system checks it the way it checks a download.
+        saved::mark_downloaded(Path::new(&path));
+        Ok::<_, String>(())
     })
     .await
-    .map_err(|_| "Could not save the file there. Pick another folder.".to_string())?
+    .map_err(|_| "Could not save the file there. Pick another folder.".to_string())??;
+    state.saved.add(&target);
+    Ok(())
 }
 
 /// A small, fixed list: the receiver only uses it to pick an icon or a preview.
@@ -1912,6 +1925,7 @@ pub fn run() {
                 pairing: std::sync::Mutex::new(None),
                 link_offer: Mutex::new(None),
                 nearby: std::sync::Mutex::new(None),
+                saved: saved::Saved::default(),
             });
             Ok(())
         })

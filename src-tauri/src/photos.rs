@@ -2,11 +2,14 @@
 //! Nokor IM's apps send theirs: the long side is at most 2048 px (a smaller picture stays as it
 //! is, and nothing is made bigger), the result is JPEG at quality 85, or PNG when something in it
 //! is transparent. It is turned the right way up, and it carries no metadata: no EXIF, no
-//! location. A file this module can't read is sent as it is.
+//! location. Only its colour profile is kept, so a wide-colour photo (every iPhone and Mac takes
+//! them) keeps its colours. A file this module can't read is sent as it is.
 
 use std::io::Cursor;
 
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, imageops::FilterType};
+use image::{
+    DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits, imageops::FilterType,
+};
 
 /// The most a photo's long side is sent at.
 pub const MAX_SIDE: u32 = 2048;
@@ -51,6 +54,8 @@ pub fn prepare(bytes: &[u8]) -> Option<Photo> {
     limits.max_image_height = Some(MAX_SOURCE_SIDE);
     decoder.set_limits(limits).ok()?;
     let orientation = decoder.orientation().ok();
+    // The colours' meaning: without it, Display P3 colours would be read as sRGB and look dull.
+    let icc = decoder.icc_profile().ok().flatten().filter(|p| !p.is_empty());
     let mut img = DynamicImage::from_decoder(decoder).ok()?;
     if let Some(o) = orientation {
         img.apply_orientation(o);
@@ -65,10 +70,17 @@ pub fn prepare(bytes: &[u8]) -> Option<Photo> {
     let format = if transparent { ImageFormat::Png } else { ImageFormat::Jpeg };
     let mut out = Vec::new();
     if format == ImageFormat::Jpeg {
-        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, QUALITY);
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, QUALITY);
+        if let Some(icc) = icc {
+            enc.set_icc_profile(icc).ok()?;
+        }
         DynamicImage::ImageRgba8(rgba).to_rgb8().write_with_encoder(enc).ok()?;
     } else {
-        rgba.write_to(&mut Cursor::new(&mut out), format).ok()?;
+        let mut enc = image::codecs::png::PngEncoder::new(&mut out);
+        if let Some(icc) = icc {
+            enc.set_icc_profile(icc).ok()?;
+        }
+        rgba.write_with_encoder(enc).ok()?;
     }
     let (mime, extension) = match format {
         ImageFormat::Png => ("image/png", "png"),
@@ -181,6 +193,48 @@ mod tests {
         let big = prepare(&with_exif_orientation(&jpeg(3000, 1000), 6)).unwrap();
         assert_eq!(big.height, 2048);
         assert!((682..=683).contains(&big.width), "kept in proportion: {}", big.width);
+    }
+
+    /// A made-up colour profile: what matters is that the same bytes come out.
+    fn icc() -> Vec<u8> {
+        (0..600u32).map(|i| (i * 7 % 251) as u8).collect()
+    }
+
+    #[test]
+    fn the_colour_profile_is_kept() {
+        let mut src = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut src, 95);
+        enc.set_icc_profile(icc()).unwrap();
+        image::RgbImage::from_pixel(3000, 1000, image::Rgb([200, 40, 40])).write_with_encoder(enc).unwrap();
+        let photo = prepare(&src).unwrap();
+        assert_eq!(photo.width, 2048);
+        let mut dec = ImageReader::new(Cursor::new(&photo.bytes))
+            .with_guessed_format()
+            .unwrap()
+            .into_decoder()
+            .unwrap();
+        assert_eq!(dec.icc_profile().unwrap(), Some(icc()), "the JPEG keeps it");
+
+        let mut src = Vec::new();
+        let mut enc = image::codecs::png::PngEncoder::new(&mut src);
+        enc.set_icc_profile(icc()).unwrap();
+        image::RgbaImage::from_pixel(40, 30, image::Rgba([1, 2, 3, 0])).write_with_encoder(enc).unwrap();
+        let photo = prepare(&src).unwrap();
+        assert_eq!(photo.mime, "image/png");
+        let mut dec = ImageReader::new(Cursor::new(&photo.bytes))
+            .with_guessed_format()
+            .unwrap()
+            .into_decoder()
+            .unwrap();
+        assert_eq!(dec.icc_profile().unwrap(), Some(icc()), "the PNG keeps it");
+
+        let plain = prepare(&jpeg(64, 64)).unwrap();
+        let mut dec = ImageReader::new(Cursor::new(&plain.bytes))
+            .with_guessed_format()
+            .unwrap()
+            .into_decoder()
+            .unwrap();
+        assert_eq!(dec.icc_profile().unwrap(), None, "and none is added");
     }
 
     #[test]

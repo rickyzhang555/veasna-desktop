@@ -8,6 +8,7 @@ import { albumLabel, albumOf, columns, rows } from "../lib/album";
 import { api, errorText, type Contact, type FileInfo, type Message, type TransferEvent } from "../api";
 import { humanSize, humanSpeed, messageTime } from "../lib/format";
 import { directNote, onItsWay } from "../lib/files";
+import { isPhoto, sendMode } from "../lib/staging";
 import { Avatar } from "../ui/Avatar";
 import { Badges } from "../ui/Badges";
 import { RichText } from "../ui/RichText";
@@ -22,8 +23,27 @@ const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
 const MAX_STAGED = 10;
 
 type StagedItem =
-  | { id: number; kind: "path"; path: string; name: string; size: number; mime_type: string; thumb_url: string | null }
-  | { id: number; kind: "blob"; name: string; size: number; mime_type: string; dataB64: string; thumb_url: string | null };
+  | {
+      id: number;
+      kind: "path";
+      path: string;
+      name: string;
+      size: number;
+      mime_type: string;
+      thumb_url: string | null;
+      /** The app sends it as a photo: drawn again, smaller, without its tags. */
+      photo: boolean;
+    }
+  | {
+      id: number;
+      kind: "blob";
+      name: string;
+      size: number;
+      mime_type: string;
+      dataB64: string;
+      thumb_url: string | null;
+      photo: boolean;
+    };
 
 /** Pictures open a few at a time, only near the screen (lib/lazy.ts). */
 const loads = new Loads();
@@ -328,6 +348,12 @@ export function Chat(props: {
     });
   }
 
+  /** The attachments whose "Send the original file" is ticked. Kept apart from the list, so that
+   *  ticking one doesn't draw its row again and drop the keyboard's place. */
+  const [originals, setOriginals] = createSignal<Readonly<Record<number, boolean>>>({});
+  const isOriginal = (id: number) => originals()[id] === true;
+  const setOriginal = (id: number, ticked: boolean) => setOriginals((prev) => ({ ...prev, [id]: ticked }));
+
   const stagePaths = async (paths: string[]) => {
     setError("");
     const room = MAX_STAGED - staged().length;
@@ -351,6 +377,7 @@ export function Chat(props: {
           size: info.size,
           mime_type: info.mime_type,
           thumb_url: info.thumb_url,
+          photo: info.photo,
         });
       } catch (e) {
         setError(errorText(e));
@@ -388,6 +415,7 @@ export function Chat(props: {
           mime_type: f.type || "application/octet-stream",
           dataB64,
           thumb_url,
+          photo: isPhoto(f.type, f.size),
         });
       } catch (e) {
         setError(errorText(e));
@@ -420,6 +448,7 @@ export function Chat(props: {
     if (sending()) return;
     const t = text();
     const items = staged();
+    const ticked = originals();
     const ed = editing();
     if (!t.trim() && items.length === 0) return;
 
@@ -439,6 +468,7 @@ export function Chat(props: {
             await api.sendFiles(
               r,
               pathItems.map((x) => x.path),
+              pathItems.map((x) => sendMode({ photo: x.photo, as_file: ticked[x.id] === true }) === "file"),
               caption,
               reply,
             );
@@ -448,7 +478,15 @@ export function Chat(props: {
             const b = blobItems[i];
             const cap = !usedCaption && i === 0 ? caption : null;
             const rep = !usedCaption && i === 0 ? reply : null;
-            await api.sendFileBytes(r, b.dataB64, b.name, b.mime_type, cap, rep);
+            await api.sendFileBytes(
+              r,
+              b.dataB64,
+              b.name,
+              b.mime_type,
+              cap,
+              rep,
+              sendMode({ photo: b.photo, as_file: ticked[b.id] === true }) === "file",
+            );
           }
           for (const item of items) {
             if (item.kind === "blob" && item.thumb_url?.startsWith("blob:")) {
@@ -484,10 +522,18 @@ export function Chat(props: {
     }
   };
 
+  /** The file saved last, so that it can be opened from here. */
+  const [saved, setSaved] = createSignal<{ name: string; path: string } | null>(null);
   const saveAs = async (m: Message) => {
     const path = await save({ defaultPath: m.file?.file_name, title: "Save the file" });
-    if (path) {
-      await run(() => api.saveFile(m.id, path));
+    if (!path) return;
+    setSaved(null);
+    setError("");
+    try {
+      await api.saveFile(m.id, path);
+      setSaved({ name: m.file?.file_name ?? "the file", path });
+    } catch (e) {
+      setError(errorText(e));
     }
   };
 
@@ -831,6 +877,16 @@ export function Chat(props: {
                       </span>
                       <span class="muted staged-size">{humanSize(item.size)}</span>
                     </div>
+                    <Show when={item.photo}>
+                      <label class="staged-as">
+                        <input
+                          type="checkbox"
+                          checked={isOriginal(item.id)}
+                          onChange={(e) => setOriginal(item.id, e.currentTarget.checked)}
+                        />
+                        Send the original file
+                      </label>
+                    </Show>
                     <button
                       type="button"
                       class="staged-remove"
@@ -858,6 +914,21 @@ export function Chat(props: {
           <p class="error status-line" role="alert">
             {error()}
           </p>
+        </Show>
+        <Show when={saved()}>
+          {(s) => (
+            <p class="muted status-line saved-line" role="status">
+              Saved {s().name}.
+              <button
+                type="button"
+                class="link"
+                aria-label={`Open ${s().name}`}
+                onClick={() => void run(() => api.openPath(s().path))}
+              >
+                Open
+              </button>
+            </p>
+          )}
         </Show>
         <Show when={recording()}>
           <Recorder

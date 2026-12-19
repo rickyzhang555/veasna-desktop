@@ -284,6 +284,8 @@ export interface StagedFileInfo {
   size: number;
   mime_type: string;
   thumb_url: string | null;
+  /** A picture the app sends as a photo (drawn again, smaller) unless the person asks for the file. */
+  photo: boolean;
 }
 
 export interface Connection {
@@ -528,8 +530,15 @@ export const api = {
   react: (rootHex: string, envId: string, emoji: string) => invoke<void>("react", { rootHex, envId, emoji }),
   sendFile: (rootHex: string, path: string, caption?: string | null, replyTo?: number | null) =>
     invoke<Message>("send_file", { rootHex, path, caption: caption ?? null, replyTo: replyTo ?? null }),
-  sendFiles: (rootHex: string, paths: string[], caption?: string | null, replyTo?: number | null) =>
-    invoke<Message[]>("send_files", { rootHex, paths, caption: caption ?? null, replyTo: replyTo ?? null }),
+  /** `asFile[i]` true sends that file as it is; a picture otherwise goes as a photo (drawn again, smaller). */
+  sendFiles: (rootHex: string, paths: string[], asFile: boolean[], caption?: string | null, replyTo?: number | null) =>
+    invoke<Message[]>("send_files", {
+      rootHex,
+      paths,
+      asFile,
+      caption: caption ?? null,
+      replyTo: replyTo ?? null,
+    }),
   sendFileBytes: (
     rootHex: string,
     dataB64: string,
@@ -537,6 +546,8 @@ export const api = {
     mimeType: string,
     caption?: string | null,
     replyTo?: number | null,
+    /** True sends the file as it is; a picture otherwise goes as a photo. */
+    asFile?: boolean,
   ) =>
     invoke<Message>("send_file_bytes", {
       rootHex,
@@ -545,6 +556,7 @@ export const api = {
       mimeType,
       caption: caption ?? null,
       replyTo: replyTo ?? null,
+      asFile: asFile ?? null,
     }),
   fileInfoPreview: (path: string) => invoke<StagedFileInfo>("file_info_preview", { path }),
   wallpaper: (rootHex: string, value?: string) => invoke<string>("wallpaper", { rootHex, value }),
@@ -558,6 +570,8 @@ export const api = {
   fetchLinkPreview: (url: string) => invoke<LinkPreview>("fetch_link_preview", { url }),
   onTransfer: (f: (e: TransferEvent) => void): Promise<UnlistenFn> => listen<TransferEvent>("transfer", (e) => f(e.payload)),
   saveFile: (messageId: number, path: string) => invoke<void>("save_file", { messageId, path }),
+  /** Opens a file that was saved, with the system's default app for it. */
+  openPath: (path: string) => invoke<void>("open_path", { path }),
   /** A picture file as a data URL; with `side`, scaled so its longer side is about that many pixels. */
   picture: (messageId: number, side?: number) => invoke<string | null>("picture", { messageId, side: side ?? null }),
   /** `levels`: loudness measured while recording; the engine makes the waveform. */

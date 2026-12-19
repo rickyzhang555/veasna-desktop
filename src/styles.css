@@ -2003,11 +2003,15 @@ select {
   padding-bottom: 2px;
 }
 
+/* Two columns: the picture and its name. A third line, when there is one, sits under both (#44). */
 .staged-item {
   position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-rows: auto auto;
   align-items: center;
-  gap: 8px;
+  column-gap: 8px;
+  row-gap: 2px;
   padding: 6px 28px 6px 6px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -2022,9 +2026,13 @@ select {
   object-fit: cover;
   border-radius: 6px;
   flex-shrink: 0;
+  grid-column: 1;
+  grid-row: 1;
 }
 
 .staged-icon {
+  grid-column: 1;
+  grid-row: 1;
   width: 44px;
   height: 44px;
   display: grid;
@@ -2036,6 +2044,8 @@ select {
 }
 
 .staged-meta {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -2050,6 +2060,34 @@ select {
 
 .staged-size {
   font-size: 0.76rem;
+}
+
+/* A picture can go as the original file instead of as a smaller photo (#44). */
+.staged-as {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  font-size: 0.76rem;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.staged-as input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  accent-color: var(--brand-strong);
+}
+
+.saved-line .link {
+  min-height: 24px;
+  padding: 0 4px;
+  font-size: inherit;
+  margin-left: 4px;
 }
 
 .staged-remove {

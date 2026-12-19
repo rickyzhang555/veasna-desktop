@@ -276,6 +276,10 @@ export interface LinkPreview {
   title: string;
   description: string;
   site_name: string;
+  /** A small JPEG as a data URL, when the site offers a picture. */
+  image: string | null;
+  /** A video page: the card shows a play button. */
+  video: boolean;
 }
 
 export interface StagedFileInfo {
@@ -567,7 +571,10 @@ export const api = {
   resumeTransfer: (sha256Hex: string) => invoke<void>("resume_transfer", { sha256Hex }),
   appVersion: () => invoke<string>("app_version"),
   openUrl: (url: string) => invoke<void>("open_url", { url }),
-  fetchLinkPreview: (url: string) => invoke<LinkPreview>("fetch_link_preview", { url }),
+  /** With `automatic`, only a site on the app's built-in list is asked, and every other link gets
+   *  `null` back without anything being sent (veasna-desktop#42). */
+  fetchLinkPreview: (url: string, automatic: boolean) =>
+    invoke<LinkPreview | null>("fetch_link_preview", { url, automatic }),
   onTransfer: (f: (e: TransferEvent) => void): Promise<UnlistenFn> => listen<TransferEvent>("transfer", (e) => f(e.payload)),
   saveFile: (messageId: number, path: string) => invoke<void>("save_file", { messageId, path }),
   /** Opens a file that was saved, with the system's default app for it. */

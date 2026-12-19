@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Link previews: a link to a well-known site (YouTube, Wikipedia, GitHub, X, Facebook, Instagram, TikTok, and Google search and Maps pages) now shows its card by itself, with a picture and, for a video, a play button. Any other link still waits for Preview, and Settings → *Link previews* turns the automatic ones off. Only a site's own picture hosts are asked for a picture, and a site that sends the link on to another site gets no preview. This also repairs the Preview button, which could not load anything because the app's web request lacked its security settings (#42).
 - The Mac app is now signed with the project's Apple Developer ID and notarized by Apple, so it opens without the "unidentified developer" warning or any Terminal command.
 - The Mac app is back in releases: its disk image no longer waits for Finder on the build Mac.
 - Versions are now plain numbers, 0.0.1, 0.0.2 and on: the last number goes up by 1 with every change merged. Settings → About shows which version you have. The old test pre-releases are gone.

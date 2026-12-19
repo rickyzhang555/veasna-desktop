@@ -1212,9 +1212,11 @@ async fn open_url(url: String) -> Res<()> {
     links::open_external(&url)
 }
 
+/// A link's card. With `automatic` on, only a site on the app's built-in list is asked, and
+/// `None` means "wait for Preview" (src-tauri/src/links.rs).
 #[tauri::command]
-async fn fetch_link_preview(url: String) -> Res<links::LinkPreview> {
-    links::fetch_preview(&url).await
+async fn fetch_link_preview(url: String, automatic: bool) -> Res<Option<links::LinkPreview>> {
+    links::fetch_preview(&url, automatic).await
 }
 
 /// Saves a received (or sent) file where the person chose in the save dialog.

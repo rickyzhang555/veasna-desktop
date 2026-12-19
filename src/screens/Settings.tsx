@@ -9,6 +9,7 @@ import { Backup } from "./Onboarding";
 import { DevicesSection } from "./Devices";
 import { BlockedSection } from "./Blocked";
 import { RelaysSection } from "./RelayAdmin";
+import { autoPreviews, setAutoPreviews } from "../lib/previews";
 
 export function SettingsPage(props: {
   status: Status;
@@ -101,6 +102,7 @@ export function SettingsPage(props: {
 
               <Show when={settings()}>{(s) => <Notifications settings={s()} />}</Show>
               <LastSeen />
+              <LinkPreviews />
               <About />
 
               <Show when={settings()}>
@@ -378,6 +380,31 @@ function LastSeen() {
       <p aria-live="polite" class="muted">
         {note()}
       </p>
+    </section>
+  );
+}
+
+/** Link previews: which ones load by themselves (veasna-desktop#42). Saved on this device. */
+function LinkPreviews() {
+  return (
+    <section class="section" aria-labelledby="previews-title">
+      <h3 id="previews-title">Link previews</h3>
+      <div class="field">
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={autoPreviews()}
+            aria-describedby="previews-hint"
+            onChange={(e) => setAutoPreviews(e.currentTarget.checked)}
+          />
+          <span>Load previews automatically for well-known sites</span>
+        </label>
+        <p id="previews-hint" class="hint">
+          Only for a short list of big sites built into the app, such as YouTube, Wikipedia and GitHub.
+          That site sees this computer ask; the person who sent the link never does. Any other link
+          shows its preview only after you press Preview.
+        </p>
+      </div>
     </section>
   );
 }

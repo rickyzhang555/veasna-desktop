@@ -34,13 +34,13 @@ export function installAppearance(){
     el.dataset.theme=dark()?"dark":"light";
     el.style.colorScheme=el.dataset.theme;
     for(const name of ["--brand","--brand-strong","--focus"]) el.style.setProperty(name,accent);
-    el.style.setProperty("--message-scale",prefs().scale+"%");
+    el.style.setProperty("--message-scale",String(prefs().scale/100));
     el.style.setProperty("--bubble-out","color-mix(in srgb,"+accent+" 14%,var(--bubble-in))");
   });
 }
 
+/** A picture as a wallpaper: a small JPEG of at most 16 KiB, the most a wallpaper can be (PROTOCOL §7.1.1). */
 async function photograph(file: File) {
-  if(!/^image\/(jpeg|webp|png)$/.test(file.type)||file.size>20*1024*1024) throw Error();
   const bitmap=await createImageBitmap(file,{imageOrientation:"from-image"});
   try {
     const c=document.createElement("canvas");
@@ -68,15 +68,16 @@ function Gallery(props:{value:string;perChat?:boolean;pick:(v:string)=>void}){
     <For each={[...(props.perChat?["default"]:[]),...Object.keys(backgrounds),"photo"]}>{v=>
       <button type="button" aria-pressed={v==="photo"?props.value.startsWith("jpeg:"):v===props.value}
         onClick={()=>{setError("");if(v==="photo")file.click();else props.pick(v);}}>
-        <span style={{background:v==="photo"?"var(--surface-2)":chatSurface(v)}}>{v==="photo"?"＋":""}</span>
+        <span aria-hidden="true" style={{background:v==="photo"?"var(--surface-2)":chatSurface(v)}}>{v==="photo"?"＋":""}</span>
         {v==="default"?"Use default":v[0].toUpperCase()+v.slice(1)}
       </button>}
     </For>
     <input hidden type="file" ref={file} accept="image/png,image/jpeg,image/webp" onChange={async e=>{
       const f=e.currentTarget.files?.[0];e.currentTarget.value="";
       if(!f)return;
+      if(!/^image\/(jpeg|webp|png)$/.test(f.type)||f.size>20*1024*1024){setError("Choose a JPEG, WebP or PNG under 20 MB.");return;}
       setBusy(true);
-      try{props.pick(await photograph(f));}catch{setError("Choose a smaller JPEG, WebP or PNG.");}finally{setBusy(false);}
+      try{props.pick(await photograph(f));}catch{setError("That picture could not be made small enough. Try a simpler one.");}finally{setBusy(false);}
     }}/>
     <Show when={error()}><p role="alert">{error()}</p></Show>
   </fieldset>;
@@ -98,13 +99,13 @@ function PaperEditor(props:{root:string}){
   return <section class="section look"><h3>Chat wallpaper</h3>
     <p>Only you see this. Changes sync to your linked devices, including matching Nokor chats.</p>
     <Preview value={selection()}/>
-    <Show when={state()===null}><button onClick={()=>void refetch()}>Couldn’t load wallpaper. Retry</button></Show>
+    <Show when={state()===null}><p role="alert">Couldn’t load the wallpaper.</p><button onClick={()=>void refetch()}>Try again</button></Show>
     <fieldset disabled={saving()||state.loading||state()==null}>
       <Gallery perChat value={selection()} pick={v=>{setDraft(v);setNote("");}}/>
       <button class="primary" disabled={selection()===state()} onClick={async()=>{
         setSaving(true);
         try{mutate(await api.wallpaper(props.root,selection()));setDraft(undefined);setNote("Saved. Your devices will update when connected.");}
-        catch{setNote("Unable to save. Try again.");}finally{setSaving(false);}
+        catch{setNote("Could not save. Try again.");}finally{setSaving(false);}
       }}>{saving()?"Saving…":"Apply wallpaper"}</button>
     </fieldset>
     <span role="status">{note()}</span>
@@ -115,6 +116,14 @@ export function Appearance(){
   return <section class="section look"><h3>Appearance</h3>
     <Preview value={prefs().wallpaper}/>
     <div class="look-row"><For each={["system","light","dark"]}>{mode=><button aria-pressed={prefs().theme===mode} onClick={()=>change({theme:mode})}>{mode[0].toUpperCase()+mode.slice(1)}</button>}</For></div>
+    <fieldset class="look-row"><legend>Ready-made looks</legend>
+      <button title="Light, with the classic blue" onClick={()=>change({theme:"light",accent:tones[0]})}>
+        <span class="theme-chip theme-chip-light" aria-hidden="true"><i style={{background:tones[0]}}/></span>Day Classic
+      </button>
+      <button title="Dark, with the accent colour you chose" onClick={()=>change({theme:"dark"})}>
+        <span class="theme-chip theme-chip-dark" aria-hidden="true"><i style={{background:"var(--brand-strong)"}}/></span>Night Accent
+      </button>
+    </fieldset>
     <fieldset class="look-row"><legend>Accent colour</legend>
       <For each={tones}>{(tone,i)=><button aria-label={["Blue","Violet","Rose","Red","Amber","Green","Teal","Slate"][i()]} aria-pressed={tone===prefs().accent} onClick={()=>change({accent:tone})}><span style={{background:tone}}/></button>}</For>
       <input type="color" aria-label="Custom accent" value={prefs().accent} onInput={e=>change({accent:e.currentTarget.value})}/>

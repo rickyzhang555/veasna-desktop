@@ -1,13 +1,13 @@
 /* Veasna Lite: design tokens, light and dark. Contrast pairs meet WCAG 2.2 AA (4.5:1 for text). */
 :root {
   --brand: #2557e8;
-  --brand-strong: #1d47c4; /* text and filled buttons: 6.6:1 on white */
+  --brand-strong: #1d47c4; /* text and filled buttons: its contrast is checked in src/lib/palette.test.ts */
   --on-brand: #ffffff;
   --bg: #ffffff;
   --surface: #f4f6fa;
   --surface-2: #e9edf5;
   --text: #121826;
-  --text-2: #4a5468; /* 7.6:1 on white */
+  --text-2: #4a5468; /* secondary text: checked in src/lib/palette.test.ts */
   --border: #c9d0dc;
   --bubble-out: #dfe8ff;
   --bubble-in: #f1f3f7;
@@ -22,7 +22,7 @@
 
 :root[data-theme="dark"] {
     --brand: #6b8cff;
-    --brand-strong: #8aa5ff; /* 7.5:1 on --bg */
+    --brand-strong: #8aa5ff; /* text and filled buttons: checked in src/lib/palette.test.ts */
     --on-brand: #0b1020;
     --bg: #10141c;
     --surface: #171c26;
@@ -680,6 +680,13 @@ input.code-input {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+/* This line sits on the wallpaper itself, not in a bubble, so it gets a backdrop (#43). */
+.messages > .empty {
+  align-self: center;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
 }
 
 .msg {
@@ -2132,7 +2139,16 @@ select {
 .paper-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,88px),1fr)); gap:10px; }
 .paper-grid button { display:grid; gap:6px; font-size:.85rem; padding:6px; }
 .paper-grid span { height:54px; display:grid; place-items:center; font-size:22px; border-radius:7px; }
+/* What was wrong with a chosen picture goes under the tiles, across the whole row. */
+.paper-grid > [role="alert"] { grid-column: 1 / -1; margin: 0; }
 .look-preview { min-height:145px; display:flex; flex-direction:column; justify-content:center; gap:10px; padding:18px; border-radius:16px; border:1px solid var(--border); }
 .look-preview .msg { box-shadow:0 3px 10px #16244112; }
-.look-preview .msg,.messages .rich-text { font-size:var(--message-scale,100%); }
+.look-preview .msg,.messages .rich-text { font-size:calc(1em*var(--message-scale,1)); }
+/* The time and ticks line grows with the message text, as a caption does. */
+.messages .meta { font-size:calc(.8rem*var(--message-scale,1)); }
+.look-row .theme-chip { display:inline-flex; align-items:center; justify-content:center; width:34px; height:22px; border-radius:6px; border:1px solid var(--border); margin-right:6px; vertical-align:middle; }
+.theme-chip i { display:block; width:12px; height:12px; border-radius:50%; }
+/* The two looks' own panel colours: light, and dark whatever the mode is now. */
+.theme-chip-light { background:#f4f6fa; }
+.theme-chip-dark { background:#171c26; }
 .look input[type=range] { width:100%; accent-color:var(--brand-strong); }

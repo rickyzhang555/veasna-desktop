@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Appearance has two ready-made looks, Day Classic and Night Accent, that set light or dark mode and the accent colour together.
+- The time under a message now grows with the message size setting, together with the message text.
+- On a chat with a picture as its background, the note of an empty chat sits on its own soft card, so it stays readable.
+- A picture that cannot become a background says why, on a line under the tiles. A background that could not be loaded or saved says so too.
 - The Mac app is now signed with the project's Apple Developer ID and notarized by Apple, so it opens without the "unidentified developer" warning or any Terminal command.
 - The Mac app is back in releases: its disk image no longer waits for Finder on the build Mac.
 - Versions are now plain numbers, 0.0.1, 0.0.2 and on: the last number goes up by 1 with every change merged. Settings → About shows which version you have. The old test pre-releases are gone.

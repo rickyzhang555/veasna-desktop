@@ -7,5 +7,6 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**"] } },
   build: { target: "es2022", sourcemap: false },
-  test: { environment: "jsdom", globals: false },
+  // `css: true` lets a test read a stylesheet as text with `?raw` (src/lib/palette.test.ts).
+  test: { environment: "jsdom", globals: false, css: true },
 });

@@ -84,6 +84,16 @@ export interface FileInfo {
   /** Parts on this device and in all (1 and 1 for a file up to 32 MB). */
   parts_here?: number;
   parts_total?: number;
+  /** A photo's or video's size, length and tiny picture, before the file is here (PROTOCOL §5.4). */
+  preview?: FilePreview | null;
+}
+
+export interface FilePreview {
+  width?: number | null;
+  height?: number | null;
+  duration_ms?: number | null;
+  /** A tiny JPEG, base64. */
+  thumb_b64?: string | null;
 }
 
 export interface SearchHit {

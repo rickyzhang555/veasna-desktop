@@ -18,6 +18,8 @@ import { Forward } from "./Forward";
 import { memberLine, senderName } from "../lib/group";
 import { statusLine, type ContactStatus } from "../lib/status";
 import { Loads, sideFor, whenNear } from "../lib/lazy";
+import { thumbUrl } from "../lib/media";
+import { MediaFrame } from "../ui/MediaFrame";
 
 const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
 const MAX_STAGED = 10;
@@ -1176,8 +1178,16 @@ function Album(props: {
                   title={name()}
                   onClick={() => props.save(m)}
                 >
-                  <Show when={pic()} fallback={<span aria-hidden="true">{video() ? "▶" : "🖼"}</span>}>
-                    {(src) => <img src={src()} alt="" decoding="async" onLoad={shown} />}
+                  <Show when={pic() || thumbUrl(m.file?.preview)} fallback={<span aria-hidden="true">{video() ? "▶" : "🖼"}</span>}>
+                    <Show when={thumbUrl(m.file?.preview)}>
+                      {(t) => <img class="media-thumb" src={t()} alt="" aria-hidden="true" />}
+                    </Show>
+                    <Show when={pic()}>{(src) => <img src={src()} alt="" decoding="async" onLoad={shown} />}</Show>
+                    <Show when={video()}>
+                      <span class="media-play" aria-hidden="true">
+                        ▶
+                      </span>
+                    </Show>
                   </Show>
                 </button>
               </li>
@@ -1228,7 +1238,7 @@ function FileBody(props: {
     <Show when={f()} fallback={<RichText text={props.m.text} />}>
       {(file) => (
         <div ref={part}>
-          <Show when={pic()}>{(src) => <img src={src()} alt={`Picture: ${file().file_name}`} decoding="async" onLoad={shown} />}</Show>
+          <MediaFrame file={file()} src={pic()} alt={`Picture: ${file().file_name}`} max={320} onLoad={shown} />
           <div class="row">
             <span>📎 {file().file_name}</span>
             <span class="muted">{humanSize(file().size)}</span>

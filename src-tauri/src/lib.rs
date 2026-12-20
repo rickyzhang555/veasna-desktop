@@ -9,6 +9,7 @@ mod links;
 mod nearby;
 mod photos;
 mod pictures;
+mod preview;
 mod qr;
 mod relay_admin;
 mod saved;
@@ -22,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
+use veasna_core::media::FileMeta;
 use veasna_core::net::{NetConfig, Node};
 use veasna_core::{Contact, ContactState, Core, Event, Message, Store};
 
@@ -1089,15 +1091,16 @@ async fn send_files(
             );
         }
         let res = match ready {
-            Ready::Photo(photo) => node.core().send_file_with_caption(
-                &to,
-                &photo.bytes,
-                &photos::name_for(&name, &photo),
-                photo.mime,
-                cap,
-                rep,
-                base_ms + i as i64,
-            ),
+            Ready::Photo(photo) => {
+                let name = photos::name_for(&name, &photo);
+                let meta = FileMeta {
+                    caption: cap,
+                    reply_to: rep,
+                    preview: photo.preview(),
+                    ..FileMeta::named(&name, photo.mime)
+                };
+                node.core().send_media(&to, &photo.bytes, meta, base_ms + i as i64)
+            }
             Ready::File(sealed) => node.core().send_sealed_file_with_caption(
                 &to,
                 sealed,
@@ -1150,27 +1153,17 @@ async fn send_file_bytes(
     let name = if file_name.trim().is_empty() { "pasted-image.png".into() } else { file_name };
     let mime = if mime_type.trim().is_empty() { mime_of(&name).to_string() } else { mime_type };
     // A photo goes as a smaller copy without its tags, unless the person asked for the file.
-    let (bytes, name, mime) = match photos::from_bytes(&bytes, &mime, as_file.unwrap_or(false)) {
+    let (bytes, name, mime, preview) = match photos::from_bytes(&bytes, &mime, as_file.unwrap_or(false)) {
         Some(photo) => {
             let name = photos::name_for(&name, &photo);
-            let mime = photo.mime.to_string();
-            (zeroize::Zeroizing::new(photo.bytes), name, mime)
+            let (mime, preview) = (photo.mime.to_string(), photo.preview());
+            (zeroize::Zeroizing::new(photo.bytes), name, mime, preview)
         }
-        None => (bytes, name, mime),
+        None => (bytes, name, mime, Default::default()),
     };
     let node = state.node().await?;
-    let m = node
-        .core()
-        .send_file_with_caption(
-            &root_of(&root_hex)?,
-            &bytes,
-            &name,
-            &mime,
-            caption.as_deref(),
-            reply_to,
-            now(),
-        )
-        .map_err(plain)?;
+    let meta = FileMeta { caption: caption.as_deref(), reply_to, preview, ..FileMeta::named(&name, &mime) };
+    let m = node.core().send_media(&root_of(&root_hex)?, &bytes, meta, now()).map_err(plain)?;
     node.kick();
     Ok(m)
 }
@@ -2111,6 +2104,7 @@ mod tests {
             multi_part: false,
             parts_here: 0,
             parts_total: 1,
+            preview: None,
         });
         assert_eq!(alert_text("Dara", &m, false).1, "Sent a file");
         assert_eq!(alert_text("Dara", &m, true).1, "Sent a file: plan.pdf");

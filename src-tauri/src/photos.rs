@@ -32,6 +32,20 @@ pub struct Photo {
     pub extension: &'static str,
     pub width: u32,
     pub height: u32,
+    /// The tiny picture that goes with it (PROTOCOL §5.4).
+    pub thumb: Option<Vec<u8>>,
+}
+
+impl Photo {
+    /// What the other side's chat shows before the photo arrives (PROTOCOL §5.4).
+    pub fn preview(&self) -> veasna_core::media::Preview {
+        veasna_core::media::Preview {
+            width: Some(self.width),
+            height: Some(self.height),
+            duration_ms: None,
+            thumb: self.thumb.clone(),
+        }
+    }
 }
 
 /// Draws a picture again as a photo. None when it is not a picture this can read: it then goes as
@@ -66,6 +80,7 @@ pub fn prepare(bytes: &[u8]) -> Option<Photo> {
     // 16-bit pictures are sent at 8 bits, which is how every app shows them.
     let rgba = img.into_rgba8();
     let (width, height) = (rgba.width(), rgba.height());
+    let thumb = crate::preview::thumb(&DynamicImage::ImageRgba8(rgba.clone()));
     let transparent = rgba.pixels().any(|p| p.0[3] != 255);
     let format = if transparent { ImageFormat::Png } else { ImageFormat::Jpeg };
     let mut out = Vec::new();
@@ -86,7 +101,7 @@ pub fn prepare(bytes: &[u8]) -> Option<Photo> {
         ImageFormat::Png => ("image/png", "png"),
         _ => ("image/jpeg", "jpg"),
     };
-    Some(Photo { bytes: out, mime, extension, width, height })
+    Some(Photo { bytes: out, mime, extension, width, height, thumb })
 }
 
 /// What is sent for a picture the person attached: the photo, or None when it goes as it is
@@ -164,6 +179,17 @@ mod tests {
         assert_eq!((photo.mime, photo.extension), ("image/jpeg", "jpg"));
         assert!(photo.bytes.starts_with(&[0xff, 0xd8]), "a JPEG");
         assert_eq!(decoded(&photo).dimensions(), (2048, 1536));
+    }
+
+    #[test]
+    fn a_photo_carries_its_preview() {
+        let photo = prepare(&jpeg(3000, 1500)).unwrap();
+        let p = photo.preview();
+        assert_eq!((p.width, p.height), (Some(2048), Some(1024)));
+        let thumb = p.thumb.unwrap();
+        assert!(thumb.len() <= veasna_proto::media::THUMB_MAX_BYTES);
+        let t = image::load_from_memory(&thumb).unwrap();
+        assert_eq!((t.width(), t.height()), (96, 48));
     }
 
     #[test]

@@ -15,6 +15,7 @@ mod qr;
 mod relay_admin;
 mod saved;
 mod settings;
+mod stickers;
 mod vault;
 mod video;
 mod words;
@@ -250,6 +251,8 @@ fn window_in_front(app: &AppHandle) -> bool {
 fn alert_text(name: &str, m: &Message, text: bool) -> (String, String) {
     let body = match (&m.file, text) {
         (Some(_), _) if m.voice.is_some() => "Voice message".to_string(),
+        _ if m.sticker.is_some() && text => format!("{} Sticker", m.text),
+        _ if m.sticker.is_some() => "Sticker".to_string(),
         (Some(f), true) => format!("Sent a file: {}", f.file_name),
         (Some(_), false) => "Sent a file".to_string(),
         (None, true) => m.text.chars().take(200).collect(),
@@ -2087,6 +2090,9 @@ pub fn run() {
             send_voice,
             audio,
             mark_played,
+            stickers::send_sticker,
+            stickers::sticker_file,
+            stickers::sticker_pack,
             mark_read,
             forward,
             person,
@@ -2173,6 +2179,7 @@ mod tests {
             sender_hex: String::new(),
             sender_name: String::new(),
             album_id: 0,
+            sticker: None,
         };
         assert_eq!(alert_text("Dara", &m, false), ("Dara".into(), "New message".into()));
         assert_eq!(alert_text("Dara", &m, true).1, "the secret plan");
@@ -2191,6 +2198,23 @@ mod tests {
         assert_eq!(alert_text("Dara", &m, true).1, "Sent a file: plan.pdf");
         m.voice = Some(veasna_core::VoiceInfo { duration_ms: 3_000, waveform: vec![0; 100] });
         assert_eq!(alert_text("Dara", &m, true).1, "Voice message");
+        m.file = None;
+        m.voice = None;
+        m.text = "🔥".into();
+        m.sticker = Some(veasna_core::stickers::Sticker {
+            src: "builtin".into(),
+            pack: "fluent3d".into(),
+            id: "fire".into(),
+            sha256: "0".repeat(64),
+            size: 1,
+            w: 512,
+            h: 512,
+            emoji: "🔥".into(),
+            kind: "webp".into(),
+            relays: vec![],
+        });
+        assert_eq!(alert_text("Dara", &m, true).1, "🔥 Sticker");
+        assert_eq!(alert_text("Dara", &m, false).1, "Sticker");
     }
 
     #[test]

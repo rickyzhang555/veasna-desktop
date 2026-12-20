@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A photo sent smaller keeps its colours: the picture's colour profile now goes with it, so wide-colour photos from an iPhone or Mac no longer look dull on the other side.
+- A file you save from a chat is marked as downloaded, the way a browser marks one, so your computer checks an app or script in it before it runs. The chat's Open link opens only files you saved from a chat.
 - Pictures are sent smaller: at most 2048 px on the long side, as JPEG, without their tags (so without a location). Tick "Send the original file" under an attached picture to send it as it is.
 - After you save a file from a chat, the chat offers to open it with its usual app.
 - Appearance has two ready-made looks, Day Classic and Night Accent, that set light or dark mode and the accent colour together.

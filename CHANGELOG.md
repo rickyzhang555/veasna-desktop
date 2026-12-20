@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Photos and videos show at their real size straight away, with a blurred picture of themselves until the file has arrived, so the chat no longer jumps when they open. Photos you send carry that small preview for the other side (Nokor IM shows them as before).
 - A photo sent smaller keeps its colours: the picture's colour profile now goes with it, so wide-colour photos from an iPhone or Mac no longer look dull on the other side.
 - A file you save from a chat is marked as downloaded, the way a browser marks one, so your computer checks an app or script in it before it runs. The chat's Open link opens only files you saved from a chat.
 - Pictures are sent smaller: at most 2048 px on the long side, as JPEG, without their tags (so without a location). Tick "Send the original file" under an attached picture to send it as it is.

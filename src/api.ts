@@ -300,6 +300,22 @@ export interface StagedFileInfo {
   thumb_url: string | null;
   /** A picture the app sends as a photo (drawn again, smaller) unless the person asks for the file. */
   photo: boolean;
+  /** A video the app makes smaller before sending, unless the person asks for the file. */
+  video?: boolean;
+}
+
+/** A prepared video to send (src-tauri/src/video.rs). */
+export interface VideoSend {
+  job: string;
+  rootHex: string;
+  fileName: string;
+  caption: string | null;
+  replyTo: number | null;
+  width: number;
+  height: number;
+  durationMs: number;
+  /** Its first frame, small, JPEG, base64. */
+  frameB64: string | null;
 }
 
 export interface Connection {
@@ -573,6 +589,13 @@ export const api = {
       asFile: asFile ?? null,
     }),
   fileInfoPreview: (path: string) => invoke<StagedFileInfo>("file_info_preview", { path }),
+  videoOpen: (path: string) => invoke<{ job: string; size: number }>("video_open", { path }),
+  videoRead: async (job: string, start: number, end: number) =>
+    new Uint8Array(await invoke<ArrayBuffer>("video_read", { job, start, end })),
+  videoWrite: (job: string, position: number, data: Uint8Array) =>
+    invoke<void>("video_write", data, { headers: { "x-job": job, "x-pos": String(position) } }),
+  videoClose: (job: string) => invoke<void>("video_close", { job }),
+  videoSend: (video: VideoSend) => invoke<Message>("video_send", { video }),
   wallpaper: (rootHex: string, value?: string) => invoke<string>("wallpaper", { rootHex, value }),
   pinMessage: (rootHex: string, messageId: number) => invoke<void>("pin_message", { rootHex, messageId }),
   unpinMessage: (rootHex: string, messageId: number) => invoke<void>("unpin_message", { rootHex, messageId }),
@@ -589,6 +612,8 @@ export const api = {
   saveFile: (messageId: number, path: string) => invoke<void>("save_file", { messageId, path }),
   /** Opens a file that was saved, with the system's default app for it. */
   openPath: (path: string) => invoke<void>("open_path", { path }),
+  /** Opens a received file with the system's own app. */
+  openFile: (messageId: number) => invoke<void>("open_file", { messageId }),
   /** A picture file as a data URL; with `side`, scaled so its longer side is about that many pixels. */
   picture: (messageId: number, side?: number) => invoke<string | null>("picture", { messageId, side: side ?? null }),
   /** `levels`: loudness measured while recording; the engine makes the waveform. */

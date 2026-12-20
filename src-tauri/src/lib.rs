@@ -6,6 +6,7 @@ mod drop;
 #[cfg(feature = "inspect")]
 mod inspect;
 mod links;
+mod media_protocol;
 mod nearby;
 mod photos;
 mod pictures;
@@ -15,6 +16,7 @@ mod relay_admin;
 mod saved;
 mod settings;
 mod vault;
+mod video;
 mod words;
 
 use serde::Serialize;
@@ -1178,6 +1180,8 @@ struct StagedFileInfo {
     thumb_url: Option<String>,
     /// A picture the app sends as a photo (drawn again, smaller) unless the person asks for the file.
     photo: bool,
+    /// A video the app makes smaller before sending, unless the person asks for the file.
+    video: bool,
 }
 
 #[tauri::command]
@@ -1205,7 +1209,8 @@ async fn file_info_preview(path: String) -> Res<StagedFileInfo> {
         None
     };
     let photo = photos::is_photo(mime) && size <= photos::MAX_INPUT;
-    Ok(StagedFileInfo { path, name, size, mime_type: mime.to_string(), thumb_url, photo })
+    let video = mime.starts_with("video/");
+    Ok(StagedFileInfo { path, name, size, mime_type: mime.to_string(), thumb_url, photo, video })
 }
 
 #[tauri::command]
@@ -1275,17 +1280,74 @@ async fn open_path(state: State<'_, App>, path: String) -> Res<()> {
     if !meta.is_file() {
         return Err("That isn't a file.".into());
     }
+    open_with_system(&path)
+}
+
+/// Opens a file with the app the system uses for its kind.
+fn open_with_system(path: &Path) -> Res<()> {
     #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(&path).status();
+    let status = std::process::Command::new("open").arg(path).status();
     #[cfg(target_os = "windows")]
     let status =
-        std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler"]).arg(&path).status();
+        std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler"]).arg(path).status();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let status = std::process::Command::new("xdg-open").arg(&path).status();
+    let status = std::process::Command::new("xdg-open").arg(path).status();
     match status {
         Ok(st) if st.success() => Ok(()),
         _ => Err("Could not open that file.".into()),
     }
+}
+
+/// The name a received file gets on disk: its own, without folders or odd characters.
+fn disk_name(name: &str) -> String {
+    let base = Path::new(name).file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let clean: String = base
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let clean = clean.trim().trim_start_matches('.').to_string();
+    if clean.is_empty() { "file".into() } else { clean }
+}
+
+/// Opens a file from a chat with the system's own app (veasna-desktop #44): a copy goes to the
+/// app's "opened" folder, marked as a download the way a saved file is.
+#[tauri::command]
+async fn open_file(app: AppHandle, state: State<'_, App>, message_id: i64) -> Res<()> {
+    let node = state.node().await?;
+    let name = node.core().message(message_id).map_err(plain)?.and_then(|m| m.file).map(|f| f.file_name);
+    let Some(name) = name else { return Err("That file isn't here.".into()) };
+    let plan = node.core().file_plan(message_id).map_err(plain)?;
+    let dir =
+        app.path().app_cache_dir().map_err(|e| e.to_string())?.join("opened").join(message_id.to_string());
+    let path = dir.join(disk_name(&name));
+    let out_path = path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir).map_err(|_| "Could not open that file.".to_string())?;
+        let mut out =
+            std::fs::File::create(&out_path).map_err(|_| "Could not open that file.".to_string())?;
+        veasna_core::files::open_file(&plan, |sha| node.core().blob(sha), &mut out).map_err(|e| {
+            let _ = std::fs::remove_file(&out_path);
+            match e {
+                veasna_core::Error::Invalid(w) if w.contains("arrived") => {
+                    "That file hasn't arrived yet.".to_string()
+                }
+                e => plain(e),
+            }
+        })?;
+        drop(out);
+        saved::mark_downloaded(&out_path);
+        Ok::<_, String>(())
+    })
+    .await
+    .map_err(|_| "Could not open that file.".to_string())??;
+    state.saved.add(&path);
+    open_with_system(&path)
 }
 
 /// A link's card. With `automatic` on, only a site on the app's built-in list is asked, and
@@ -1344,6 +1406,8 @@ fn mime_of(name: &str) -> &'static str {
         "m4a" => "audio/mp4",
         "mp4" => "video/mp4",
         "mov" => "video/quicktime",
+        "m4v" => "video/x-m4v",
+        "webm" => "video/webm",
         _ => "application/octet-stream",
     }
 }
@@ -1920,10 +1984,17 @@ pub fn run() {
                 nearby: std::sync::Mutex::new(None),
                 saved: saved::Saved::default(),
             });
+            app.manage(video::Jobs::default());
             Ok(())
         })
+        .register_asynchronous_uri_scheme_protocol(media_protocol::SCHEME, media_protocol::handle)
         .invoke_handler(tauri::generate_handler![
             app_version,
+            video::video_open,
+            video::video_read,
+            video::video_write,
+            video::video_close,
+            video::video_send,
             drop::drop_nearby,
             drop::drop_send,
             drop::drops,
@@ -2011,6 +2082,7 @@ pub fn run() {
             open_path,
             fetch_link_preview,
             save_file,
+            open_file,
             picture,
             send_voice,
             audio,
@@ -2062,6 +2134,15 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_received_name_stays_in_its_folder() {
+        assert_eq!(super::disk_name("../../etc/passwd"), "passwd");
+        assert_eq!(super::disk_name("a:b?.mp4"), "a_b_.mp4");
+        assert_eq!(super::disk_name(".."), "file");
+        assert_eq!(super::disk_name(".hidden"), "hidden");
+        assert_eq!(super::disk_name("clip.mov"), "clip.mov");
+    }
+
     use super::*;
 
     #[test]

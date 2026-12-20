@@ -35,6 +35,17 @@ pub fn thumb(img: &DynamicImage) -> Option<Vec<u8>> {
     None
 }
 
+/// The thumbnail of a picture given as JPEG or PNG bytes (a video's first frame, drawn by the
+/// window). None when it can't be read.
+pub fn thumb_of_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    reader.limits(limits);
+    thumb(&reader.decode().ok()?)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -64,5 +75,14 @@ mod tests {
             let ratio = |a: u32, b: u32| a as f64 / b as f64;
             assert!((ratio(tw, th) - ratio(w, h)).abs() < 0.1, "{tw}×{th} for {w}×{h}");
         }
+    }
+
+    #[test]
+    fn a_frame_from_the_window_becomes_a_thumbnail() {
+        let mut png = Vec::new();
+        noisy(96, 54).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let t = thumb_of_bytes(&png).unwrap();
+        assert!(t.len() <= THUMB_MAX_BYTES);
+        assert!(thumb_of_bytes(b"not a picture").is_none());
     }
 }

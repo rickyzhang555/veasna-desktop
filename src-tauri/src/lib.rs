@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
-use veasna_core::net::{NetConfig, Node};
 use veasna_core::media::FileMeta;
+use veasna_core::net::{NetConfig, Node};
 use veasna_core::{Contact, ContactState, Core, Event, Message, Store};
 
 /// What a command failed with, in plain words for the window.

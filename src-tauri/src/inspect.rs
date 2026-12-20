@@ -9,8 +9,10 @@
 //! token written to `<data>/inspect.json` (only this user can read it); requests that carry an
 //! `Origin` header come from a web page and are refused.
 //!
-//! Tools: `status`, `key_store` (keychain or file, see `vault::set_key_store`), `commands` and
-//! `invoke` (one of the app's own commands, run in the window just as the UI runs it). Commands
+//! Tools: `status`, `key_store` (keychain or file, see `vault::set_key_store`), `commands`,
+//! `invoke` (one of the app's own commands, run in the window just as the UI runs it) and
+//! `eval_js` (a script run in the window, to drive what the UI does in its own code, such as
+//! making a video smaller before it is sent). Commands
 //! that show or replace the 24 words or keys are refused, and answer fields that look secret are
 //! blanked.
 
@@ -225,6 +227,8 @@ fn tool_list() -> Value {
           "inputSchema": schema(json!({ "filter": { "type": "string" } }), &[]) },
         { "name": "invoke", "description": "Run one of the app's commands in its window with JSON arguments (camelCase, as the UI passes them) and return the answer.",
           "inputSchema": schema(json!({ "command": { "type": "string" }, "args": { "type": "object" } }), &["command"]) },
+        { "name": "eval_js", "description": "Run the body of an async function in the window and return what it returns (JSON). In a dev build (`tauri dev`) the app's own modules load with `await import('/src/lib/….ts')`. Its answer is blanked like invoke's.",
+          "inputSchema": schema(json!({ "code": { "type": "string" } }), &["code"]) },
     ])
 }
 
@@ -273,7 +277,12 @@ fn tool(s: &Server, name: &str, a: &Value) -> Result<Value, String> {
             if refused(cmd) {
                 return Err(format!("{cmd} handles secrets and is never run from here"));
             }
-            run_in_window(s, cmd, a.get("args").cloned().unwrap_or_else(|| json!({}))).map(blank)
+            let args = a.get("args").cloned().unwrap_or_else(|| json!({}));
+            run_in_window(s, &format!("i.invoke({}, {args})", json!(cmd))).map(blank)
+        }
+        "eval_js" => {
+            let code = a["code"].as_str().ok_or("code is missing")?;
+            run_in_window(s, &format!("(async () => {{ {code}\n }})()")).map(blank)
         }
         other => Err(format!("no tool {other}")),
     }
@@ -315,7 +324,8 @@ fn blank(v: Value) -> Value {
     }
 }
 
-fn run_in_window(s: &Server, cmd: &str, args: Value) -> Result<Value, String> {
+/// Runs `call` (a JS expression, awaited, with `i` the Tauri internals) in the window.
+fn run_in_window(s: &Server, call: &str) -> Result<Value, String> {
     let w = s.app.get_webview_window("main").ok_or("the window is not open")?;
     let id = {
         let mut n = s.next.lock().unwrap_or_else(|p| p.into_inner());
@@ -326,9 +336,8 @@ fn run_in_window(s: &Server, cmd: &str, args: Value) -> Result<Value, String> {
     s.waiting.lock().unwrap_or_else(|p| p.into_inner()).insert(id, tx);
     let js = format!(
         "(async () => {{ const i = window.__TAURI_INTERNALS__; \
-         try {{ const v = await i.invoke({cmd}, {args}); await i.invoke('inspect_answer', {{ id: {id}, ok: true, value: v ?? null }}); }} \
+         try {{ const v = await {call}; await i.invoke('inspect_answer', {{ id: {id}, ok: true, value: v ?? null }}); }} \
          catch (e) {{ await i.invoke('inspect_answer', {{ id: {id}, ok: false, value: String(e) }}); }} }})()",
-        cmd = json!(cmd),
     );
     if let Err(e) = w.eval(&js) {
         s.waiting.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);

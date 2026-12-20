@@ -2302,3 +2302,30 @@ select {
 .theme-chip-light { background:#f4f6fa; }
 .theme-chip-dark { background:#171c26; }
 .look input[type=range] { width:100%; accent-color:var(--brand-strong); }
+
+/* The in-app video player (src/ui/Player.tsx). */
+dialog.player {
+  width: min(92vw, 960px);
+  padding: var(--space);
+}
+.player-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+  margin-bottom: var(--space);
+}
+.player-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.player-video {
+  display: block;
+  width: 100%;
+  max-height: 75vh;
+  background: #000;
+  border-radius: var(--radius);
+}

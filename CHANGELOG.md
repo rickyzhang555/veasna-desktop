@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Videos are sent smaller: the app turns them into 720p H.264 MP4 (2 Mbit/s, AAC sound) with your computer's own video encoder before sending, keeps phone videos upright and drops their tags, and shows "Preparing the video… 40 %" while it works. Tick "Send the original file" to send a video as it is; a video this computer can't convert goes as a file, with a note.
+- Videos play in the app: Play opens a player that starts while the video is still downloading, and a jump ahead fetches that part first. Any received file now has Open, which opens it with your computer's usual app.
 - Photos and videos show at their real size straight away, with a blurred picture of themselves until the file has arrived, so the chat no longer jumps when they open. Photos you send carry that small preview for the other side (Nokor IM shows them as before).
 - A photo sent smaller keeps its colours: the picture's colour profile now goes with it, so wide-colour photos from an iPhone or Mac no longer look dull on the other side.
 - A file you save from a chat is marked as downloaded, the way a browser marks one, so your computer checks an app or script in it before it runs. The chat's Open link opens only files you saved from a chat.

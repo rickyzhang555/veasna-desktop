@@ -9,6 +9,7 @@ import { api, errorText, type Contact, type FileInfo, type Message, type Transfe
 import { humanSize, humanSpeed, messageTime } from "../lib/format";
 import { directNote, onItsWay } from "../lib/files";
 import { isPhoto, sendMode } from "../lib/staging";
+import { sendStaged, type Attachment } from "../lib/sendStaged";
 import { Avatar } from "../ui/Avatar";
 import { Badges } from "../ui/Badges";
 import { RichText } from "../ui/RichText";
@@ -20,6 +21,7 @@ import { statusLine, type ContactStatus } from "../lib/status";
 import { Loads, sideFor, whenNear } from "../lib/lazy";
 import { thumbUrl } from "../lib/media";
 import { MediaFrame } from "../ui/MediaFrame";
+import { Player } from "../ui/Player";
 
 const REACTIONS = ["👍", "❤️", "😂", "😮", "🙏"];
 const MAX_STAGED = 10;
@@ -35,6 +37,8 @@ type StagedItem =
       thumb_url: string | null;
       /** The app sends it as a photo: drawn again, smaller, without its tags. */
       photo: boolean;
+      /** A video the app makes smaller before sending (lib/sendStaged.ts). */
+      video: boolean;
     }
   | {
       id: number;
@@ -46,6 +50,20 @@ type StagedItem =
       thumb_url: string | null;
       photo: boolean;
     };
+
+/** The video playing in the window now, if any (ui/Player.tsx). */
+const [playing, setPlaying] = createSignal<Message | null>(null);
+/** A file that plays in the window: a video. */
+const playable = (f: FileInfo | null | undefined) => !!f?.mime_type.startsWith("video/");
+
+/** Opens a received file with the system's own app. */
+async function openFile(m: Message, fail: (text: string) => void) {
+  try {
+    await api.openFile(m.id);
+  } catch (e) {
+    fail(errorText(e));
+  }
+}
 
 /** Pictures open a few at a time, only near the screen (lib/lazy.ts). */
 const loads = new Loads();
@@ -176,6 +194,8 @@ export function Chat(props: {
   const [pinIndex, setPinIndex] = createSignal(0);
   const [staged, setStaged] = createSignal<StagedItem[]>([]);
   const [sending, setSending] = createSignal(false);
+  /** "Preparing the video… 40 %" while a video is made smaller before sending. */
+  const [preparing, setPreparing] = createSignal("");
   const [dragging, setDragging] = createSignal(false);
   const [transfers, setTransfers] = createSignal<Record<string, TransferEvent>>({});
 
@@ -380,6 +400,7 @@ export function Chat(props: {
           mime_type: info.mime_type,
           thumb_url: info.thumb_url,
           photo: info.photo,
+          video: info.video === true,
         });
       } catch (e) {
         setError(errorText(e));
@@ -462,34 +483,22 @@ export function Chat(props: {
       void run(async () => {
         try {
           const caption = t.trim() || null;
-          const pathItems = items.filter((x): x is Extract<StagedItem, { kind: "path" }> => x.kind === "path");
-          const blobItems = items.filter((x): x is Extract<StagedItem, { kind: "blob" }> => x.kind === "blob");
-          let usedCaption = false;
-
-          if (pathItems.length > 0) {
-            await api.sendFiles(
-              r,
-              pathItems.map((x) => x.path),
-              pathItems.map((x) => sendMode({ photo: x.photo, as_file: ticked[x.id] === true }) === "file"),
-              caption,
-              reply,
-            );
-            usedCaption = true;
-          }
-          for (let i = 0; i < blobItems.length; i += 1) {
-            const b = blobItems[i];
-            const cap = !usedCaption && i === 0 ? caption : null;
-            const rep = !usedCaption && i === 0 ? reply : null;
-            await api.sendFileBytes(
-              r,
-              b.dataB64,
-              b.name,
-              b.mime_type,
-              cap,
-              rep,
-              sendMode({ photo: b.photo, as_file: ticked[b.id] === true }) === "file",
-            );
-          }
+          const asFile = (x: StagedItem) => sendMode({ photo: x.photo, as_file: ticked[x.id] === true }) === "file";
+          const attachments = items.map(
+            (x): Attachment =>
+              x.kind === "path"
+                ? {
+                    id: x.id,
+                    kind: "path",
+                    path: x.path,
+                    name: x.name,
+                    video: x.video,
+                    asFile: x.video ? ticked[x.id] === true : asFile(x),
+                  }
+                : { id: x.id, kind: "blob", name: x.name, mimeType: x.mime_type, dataB64: x.dataB64, asFile: asFile(x) },
+          );
+          const note = await sendStaged(r, attachments, caption, reply, { status: setPreparing });
+          if (note) setError(note);
           for (const item of items) {
             if (item.kind === "blob" && item.thumb_url?.startsWith("blob:")) {
               URL.revokeObjectURL(item.thumb_url);
@@ -828,6 +837,7 @@ export function Chat(props: {
           </div>
         </Show>
 
+        <Show when={playing()}>{(m) => <Player m={m()} close={() => setPlaying(null)} />}</Show>
         <Show when={forwarding()}>
           {(m) => (
             <Forward
@@ -879,7 +889,7 @@ export function Chat(props: {
                       </span>
                       <span class="muted staged-size">{humanSize(item.size)}</span>
                     </div>
-                    <Show when={item.photo}>
+                    <Show when={item.photo || (item.kind === "path" && item.video)}>
                       <label class="staged-as">
                         <input
                           type="checkbox"
@@ -905,6 +915,11 @@ export function Chat(props: {
               <span class="muted">
                 {staged().length === 1 ? "1 attachment" : `${staged().length} attachments`}
               </span>
+              <Show when={preparing()}>
+                <span class="muted" role="status">
+                  {preparing()}
+                </span>
+              </Show>
               <button type="button" class="link" onClick={clearStaged}>
                 Clear all
               </button>
@@ -1173,10 +1188,12 @@ function Album(props: {
                 <button
                   ref={tile}
                   class="tile"
-                  disabled={!m.file?.available}
-                  aria-label={`${video() ? "Video" : "Photo"} ${name()}${m.file?.available ? ", save" : ", on its way"}`}
+                  disabled={!m.file?.available && !video()}
+                  aria-label={
+                    video() ? `Video ${name()}, play` : `Photo ${name()}${m.file?.available ? ", save" : ", on its way"}`
+                  }
                   title={name()}
-                  onClick={() => props.save(m)}
+                  onClick={() => (video() ? setPlaying(m) : props.save(m))}
                 >
                   <Show when={pic() || thumbUrl(m.file?.preview)} fallback={<span aria-hidden="true">{video() ? "▶" : "🖼"}</span>}>
                     <Show when={thumbUrl(m.file?.preview)}>
@@ -1226,6 +1243,7 @@ function FileBody(props: {
   onRetryTransfer: (sha: string) => void;
 }) {
   const f = () => props.m.file;
+  const [openProblem, setOpenProblem] = createSignal("");
   const transfer = () => {
     const sha = f()?.sha256_hex;
     return sha ? props.transfers[sha] : undefined;
@@ -1250,8 +1268,25 @@ function FileBody(props: {
             onCancel={props.onCancelTransfer}
             onRetry={props.onRetryTransfer}
           />
-          <Show when={file().available}>
-            <button onClick={() => props.save(props.m)}>Save…</button>
+          <div class="row file-actions">
+            <Show when={playable(file())}>
+              <button type="button" onClick={() => setPlaying(props.m)}>
+                Play
+              </button>
+            </Show>
+            <Show when={file().available}>
+              <button type="button" onClick={() => void openFile(props.m, setOpenProblem)}>
+                Open
+              </button>
+              <button type="button" onClick={() => props.save(props.m)}>
+                Save…
+              </button>
+            </Show>
+          </div>
+          <Show when={openProblem()}>
+            <p class="error" role="alert">
+              {openProblem()}
+            </p>
           </Show>
           <Show when={directNote(props.m)}>
             {(note) => (

@@ -157,6 +157,14 @@ export interface GroupMember {
   admin: boolean;
   /** Their app supports group admins. */
   supports_admin: boolean;
+  /** Their app also supports the owner rules (`group_admin_v2`): Remove admin, Make owner. */
+  supports_admin_v2: boolean;
+  /** The group's owner (§4.8.7). */
+  owner: boolean;
+  /** Their place in the order of joining, from 0. */
+  joined: number;
+  /** When they last signed anything this computer got (their clock), 0 when never. */
+  heard_ms: number;
 }
 
 /** A group chat (PROTOCOL §4.8). Its uid_hex stands wherever a chat takes a contact's root. */
@@ -175,6 +183,20 @@ export interface Group {
   i_admin: boolean;
   /** Every member's app supports admins: only then are admin tools and invites shown. */
   all_support_admin: boolean;
+  /** Every member's app supports the owner rules: Remove admin, Step down, Make owner, Claim back. */
+  all_support_admin_v2: boolean;
+  /** The owner's root (§4.8.7); empty in a group without admins. */
+  owner_hex: string;
+  /** You are the owner: only you remove admins and hand the group on. */
+  i_owner: boolean;
+  /** The owner the members replaced while they were away (§4.8.7.1); empty when none. */
+  prev_owner_hex: string;
+  /** Until when (ms) the replaced owner may claim the group back; 0 when nobody was replaced. */
+  succession_until_ms: number;
+  /** The members replaced you while you were away, and you may claim the group back. */
+  can_claim_back: boolean;
+  /** The owner hasn't been heard from for 30 days: the members' apps are choosing a new one. */
+  owner_away: boolean;
   /** The last change that was refused, in plain words; empty when none. */
   notice: string;
   last: Message | null;
@@ -702,6 +724,12 @@ export const api = {
   claimGroupAdmin: (uidHex: string) => invoke<Group>("claim_group_admin", { uidHex }),
   /** Makes members admins too; admins are never taken away. */
   makeGroupAdmins: (uidHex: string, members: string[]) => invoke<Group>("make_group_admins", { uidHex, members }),
+  /** The owner takes the admin right from an admin, or an admin steps down when it is you. */
+  removeGroupAdmin: (uidHex: string, rootHex: string) => invoke<Group>("remove_group_admin", { uidHex, rootHex }),
+  /** The owner hands the group to a member, who becomes an admin too. */
+  makeGroupOwner: (uidHex: string, rootHex: string) => invoke<Group>("make_group_owner", { uidHex, rootHex }),
+  /** Claims a group back after the members replaced you while you were away. */
+  claimGroupBack: (uidHex: string) => invoke<Group>("claim_group_back", { uidHex }),
   /** Invites a contact; they join when they accept. */
   inviteToGroup: (uidHex: string, rootHex: string) => invoke<void>("invite_to_group", { uidHex, rootHex }),
   groupInvites: () => invoke<GroupInvite[]>("group_invites"),

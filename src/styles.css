@@ -1200,6 +1200,10 @@ img.avatar {
   color: #1f7a4d;
 }
 
+.badge.earlyBird {
+  color: #a35200;
+}
+
 .list .name {
   display: flex;
   align-items: center;

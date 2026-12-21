@@ -1,5 +1,5 @@
-// Honour badges after a name (PROTOCOL §2.6): the check first, then Tester, Supporter and
-// Contributor. Every icon says what it is in words (title and label), never by colour alone.
+// Honour badges after a name (PROTOCOL §2.6): the check first, then Tester, Supporter,
+// Contributor and Early Bird. Every icon says what it is in words (title and label), never by colour alone.
 import { For, Match, Show, Switch } from "solid-js";
 import { badgesOf, type BadgeKind } from "../lib/badges";
 
@@ -42,6 +42,18 @@ function Icon(props: { kind: BadgeKind; label: string }) {
             stroke-linecap="round"
             stroke-linejoin="round"
           />
+        </Match>
+        <Match when={props.kind === "earlyBird"}>
+          {/* An early bird: a white bird with the morning sun behind it (Nokor IM draws the same). */}
+          <circle cx="8" cy="8" r="7.4" class="fill" />
+          <circle cx="8" cy="8" r="6.2" fill="none" stroke="#fff" stroke-width="0.8" />
+          <g transform="scale(0.6667)">
+            <circle cx="7" cy="7.2" r="1.5" fill="#ffd27a" />
+            <path d="M4.6 10.2 L8.3 11.4 C8.9 8.7 11 7.3 13.3 7.6 C14.7 6.6 16.6 7.3 16.9 8.9 L19.3 9.9 L17 10.7 C16.9 14.1 14.3 16.6 10.9 16.6 C8.9 16.6 7.4 15.5 7 13.9 Z" fill="#fff" />
+            <circle cx="15.2" cy="9" r="0.8" class="fill" />
+            <path d="M8.4 11.9 C10.6 10.7 13.5 11.1 14.4 12.5 C12.8 14.7 9.9 14.5 8.4 11.9 Z" class="fill" />
+            <path d="M10.4 16.6V18.4M12.9 16.3V18.2" stroke="#fff" stroke-width="1.1" stroke-linecap="round" />
+          </g>
         </Match>
       </Switch>
     </svg>

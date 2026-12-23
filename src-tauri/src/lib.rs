@@ -2316,6 +2316,7 @@ pub fn run() {
             nearby::nearby_stop,
             nearby::nearby_stay,
             nearby::nearby_scan,
+            nearby::nearby_shake,
             nearby::nearby_send,
             nearby::nearby_answer,
             nearby::nearby_add_contact,

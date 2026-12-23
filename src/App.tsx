@@ -29,8 +29,8 @@ export function App() {
       </Match>
       <Match when={status()}>
         {(s) => (
-          <Show when={s().open} fallback={<Onboarding done={() => refetch()} />}>
-            <Main status={s()} refreshStatus={() => refetch()} />
+          <Show when={s().open ? s() : null} keyed fallback={<Onboarding done={() => refetch()} />}>
+            {(openStatus) => <Main status={openStatus} refreshStatus={() => refetch()} />}
           </Show>
         )}
       </Match>

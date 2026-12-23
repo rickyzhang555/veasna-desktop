@@ -1,5 +1,6 @@
 // Welcome: create an account (then back up its 24 words) or restore one.
-import { createSignal, For, Match, Show, Switch } from "solid-js";
+import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
+import { save } from "@tauri-apps/plugin-dialog";
 import { api, errorText } from "../api";
 import { sameWord, wordsToCheck } from "../lib/format";
 import mark from "../../brand/mark.svg";
@@ -10,6 +11,22 @@ type Step = "welcome" | "create" | "restore" | "link";
 export function Onboarding(props: { done: () => void }) {
   const [step, setStep] = createSignal<Step>("welcome");
   const [words, setWords] = createSignal<string[] | null>(null);
+  const [profiles] = createResource(api.listProfiles);
+  const [busyBack, setBusyBack] = createSignal(false);
+  const [backError, setBackError] = createSignal("");
+
+  const backToSaved = async () => {
+    setBackError("");
+    setBusyBack(true);
+    try {
+      await api.cancelAddProfile();
+      props.done();
+    } catch (e) {
+      setBackError(errorText(e));
+    } finally {
+      setBusyBack(false);
+    }
+  };
 
   return (
     <main class="onboarding">
@@ -40,6 +57,18 @@ export function Onboarding(props: { done: () => void }) {
               <p class="hint">
                 Have Veasna Lite on another computer? Link this one to it. Lost it? Restore with your 24 words.
               </p>
+              <Show when={(profiles()?.length ?? 0) > 0}>
+                <div style={{ "margin-top": "1rem" }}>
+                  <button type="button" disabled={busyBack()} onClick={() => void backToSaved()}>
+                    {busyBack() ? "Opening…" : "Back to existing account"}
+                  </button>
+                </div>
+              </Show>
+              <Show when={backError()}>
+                <p class="error" role="alert">
+                  {backError()}
+                </p>
+              </Show>
             </div>
           </Match>
           <Match when={step() === "create"}>
@@ -118,6 +147,38 @@ export function Backup(props: { words: string[]; done: () => void; later?: boole
   const [a, setA] = createSignal("");
   const [b, setB] = createSignal("");
   const [error, setError] = createSignal("");
+  const [confirmCopy, setConfirmCopy] = createSignal(false);
+  const [note, setNote] = createSignal("");
+  const [actionError, setActionError] = createSignal("");
+
+  const saveToFile = async () => {
+    setActionError("");
+    setNote("");
+    try {
+      const path = await save({
+        defaultPath: "veasna-24-words.txt",
+        title: "Save your 24 recovery words",
+        filters: [{ name: "Text file", extensions: ["txt"] }],
+      });
+      if (!path) return;
+      await api.saveAccountWords(path);
+      setNote("Saved to text file. Keep this file private and offline.");
+    } catch (e) {
+      setActionError(errorText(e));
+    }
+  };
+
+  const copyConfirmed = async () => {
+    setActionError("");
+    setNote("");
+    try {
+      await navigator.clipboard.writeText(props.words.join(" "));
+      setConfirmCopy(false);
+      setNote("Copied your 24 words to the clipboard.");
+    } catch (e) {
+      setActionError(errorText(e));
+    }
+  };
   const check = async (e: Event) => {
     e.preventDefault();
     if (!sameWord(a(), props.words[pick[0]]) || !sameWord(b(), props.words[pick[1]])) {
@@ -150,6 +211,47 @@ export function Backup(props: { words: string[]; done: () => void; later?: boole
               )}
             </For>
           </ol>
+          <div class="row wrap" style={{ "margin-bottom": "0.75rem" }}>
+            <button type="button" onClick={() => void saveToFile()}>
+              Save to text file…
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionError("");
+                setNote("");
+                setConfirmCopy(true);
+              }}
+            >
+              Copy to clipboard
+            </button>
+          </div>
+          <Show when={confirmCopy()}>
+            <div class="warning" role="alert" style={{ "margin-bottom": "0.75rem" }}>
+              <p>
+                <strong>Copy your 24 words to the clipboard?</strong> Other apps on this computer can read your
+                clipboard.
+              </p>
+              <div class="row wrap">
+                <button type="button" class="primary" onClick={() => void copyConfirmed()}>
+                  Yes, copy
+                </button>
+                <button type="button" onClick={() => setConfirmCopy(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </Show>
+          <Show when={actionError()}>
+            <p class="error" role="alert">
+              {actionError()}
+            </p>
+          </Show>
+          <Show when={note()}>
+            <p class="muted" aria-live="polite">
+              {note()}
+            </p>
+          </Show>
           <div class="form-actions" classList={{ end: !props.later }}>
             <Show when={props.later}>
               <button onClick={() => props.done()}>Close</button>

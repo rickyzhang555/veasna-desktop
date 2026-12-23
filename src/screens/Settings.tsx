@@ -3,7 +3,7 @@ import { Appearance } from "../ui/Appearance";
 import { createResource, createSignal, For, onMount, Show, untrack } from "solid-js";
 import { builtinCredits } from "../stickers/data";
 import { api, errorText, type Person, type Settings, type Status } from "../api";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { Card } from "./Profile";
 import { DirectorySection, StandingSection } from "./Reputation";
 import { Backup } from "./Onboarding";
@@ -21,15 +21,50 @@ export function SettingsPage(props: {
 }) {
   const [settings, { refetch }] = createResource(api.getSettings);
   const [words, setWords] = createSignal<string[] | null>(null);
+  const [confirmCopy, setConfirmCopy] = createSignal(false);
+  const [backupNote, setBackupNote] = createSignal("");
+  const [backupError, setBackupError] = createSignal("");
   const [error, setError] = createSignal("");
   const [saved, setSaved] = createSignal("");
 
   const showWords = async () => {
     setError("");
+    setBackupError("");
+    setBackupNote("");
     try {
       setWords(await api.accountWords());
     } catch (e) {
-      setError(errorText(e));
+      setBackupError(errorText(e));
+    }
+  };
+
+  const saveWordsFile = async () => {
+    setBackupError("");
+    setBackupNote("");
+    try {
+      const path = await save({
+        defaultPath: "veasna-24-words.txt",
+        title: "Save your 24 recovery words",
+        filters: [{ name: "Text file", extensions: ["txt"] }],
+      });
+      if (!path) return;
+      await api.saveAccountWords(path);
+      setBackupNote("Saved to text file. Keep this file private and offline.");
+    } catch (e) {
+      setBackupError(errorText(e));
+    }
+  };
+
+  const copyWordsConfirmed = async () => {
+    setBackupError("");
+    setBackupNote("");
+    try {
+      const list = await api.accountWords();
+      await navigator.clipboard.writeText(list.join(" "));
+      setConfirmCopy(false);
+      setBackupNote("Copied your 24 words to the clipboard. Clear your clipboard once you've saved them.");
+    } catch (e) {
+      setBackupError(errorText(e));
     }
   };
 
@@ -84,9 +119,50 @@ export function SettingsPage(props: {
                     ? "You backed up your words. You can look at them again to check your copy."
                     : "You haven't backed up your words yet. Without them, you lose your account if this computer breaks."}
                 </p>
-                <button class={props.status.backed_up ? "" : "primary"} onClick={showWords}>
-                  Show my 24 words
-                </button>
+                <div class="row wrap">
+                  <button class={props.status.backed_up ? "" : "primary"} onClick={showWords}>
+                    Show my 24 words
+                  </button>
+                  <button type="button" onClick={() => void saveWordsFile()}>
+                    Save to text file…
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBackupError("");
+                      setBackupNote("");
+                      setConfirmCopy(true);
+                    }}
+                  >
+                    Copy to clipboard
+                  </button>
+                </div>
+                <Show when={confirmCopy()}>
+                  <div class="warning" role="alert" style={{ "margin-top": "0.75rem" }}>
+                    <p>
+                      <strong>Copy your 24 words to the clipboard?</strong> Other apps on this computer can read your
+                      clipboard. Anyone with these words can access your account.
+                    </p>
+                    <div class="row wrap">
+                      <button type="button" class="primary" onClick={() => void copyWordsConfirmed()}>
+                        Yes, copy
+                      </button>
+                      <button type="button" onClick={() => setConfirmCopy(false)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </Show>
+                <Show when={backupError()}>
+                  <p class="error" role="alert" style={{ "margin-top": "0.5rem" }}>
+                    {backupError()}
+                  </p>
+                </Show>
+                <Show when={backupNote()}>
+                  <p class="muted" aria-live="polite" style={{ "margin-top": "0.5rem" }}>
+                    {backupNote()}
+                  </p>
+                </Show>
                 <Show when={props.status.key_home === "file"}>
                   <p class="hint">
                     This computer has no keychain, so the key that locks your messages is kept in a file only your user can
@@ -149,6 +225,8 @@ export function SettingsPage(props: {
                   </form>
                 )}
               </Show>
+
+              <AccountsSection status={props.status} changed={props.changed} />
             </>
           }
         >
@@ -287,6 +365,126 @@ function You(props: { tick: number; changed: () => void }) {
         </>
       )}
     </Show>
+  );
+}
+
+/** Switch between local accounts, add another account, or sign out of the current one. */
+function AccountsSection(props: { status: Status; changed: () => void }) {
+  const [profiles, { refetch }] = createResource(api.listProfiles);
+  const [busy, setBusy] = createSignal(false);
+  const [confirmSignOut, setConfirmSignOut] = createSignal(false);
+  const [err, setErr] = createSignal("");
+
+  const switchTo = async (id: string) => {
+    setErr("");
+    setBusy(true);
+    try {
+      await api.switchProfile(id);
+      props.changed();
+    } catch (e) {
+      setErr(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  const addAnother = async () => {
+    setErr("");
+    setBusy(true);
+    try {
+      await api.beginAddProfile();
+      props.changed();
+    } catch (e) {
+      setErr(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  const doSignOut = async () => {
+    setErr("");
+    setBusy(true);
+    try {
+      await api.signOut();
+      refetch();
+      props.changed();
+    } catch (e) {
+      setErr(errorText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section class="section" aria-labelledby="accounts-title">
+      <h3 id="accounts-title">Accounts</h3>
+      <p class="muted">
+        Keep more than one account on this computer and switch between them, or sign out of the current account.
+      </p>
+      <Show when={(profiles()?.length ?? 0) > 0}>
+        <ul class="pick-list" aria-label="Accounts on this computer">
+          <For each={profiles()}>
+            {(p) => (
+              <li class="row" style={{ "justify-content": "space-between", "align-items": "center", padding: "6px 0" }}>
+                <div>
+                  <strong>{p.name || "Unnamed account"}</strong>
+                  <Show when={p.active}>
+                    {" "}
+                    <span class="muted">(current)</span>
+                  </Show>
+                  <Show when={p.fingerprint}>
+                    <div class="muted" style={{ "font-size": "0.82rem" }}>
+                      {p.fingerprint}
+                    </div>
+                  </Show>
+                </div>
+                <Show when={!p.active}>
+                  <button type="button" disabled={busy()} onClick={() => void switchTo(p.id)}>
+                    {busy() ? "Switching…" : "Switch"}
+                  </button>
+                </Show>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <div class="row wrap" style={{ "margin-top": "0.75rem" }}>
+        <button type="button" disabled={busy()} onClick={() => void addAnother()}>
+          Add another account
+        </button>
+        <button
+          type="button"
+          class="danger"
+          disabled={busy()}
+          onClick={() => {
+            setErr("");
+            setConfirmSignOut(true);
+          }}
+        >
+          Sign out
+        </button>
+      </div>
+      <Show when={confirmSignOut()}>
+        <div class="warning" role="alert" style={{ "margin-top": "0.75rem" }}>
+          <p>
+            <strong>Sign out of {props.status.name || "this account"}?</strong>{" "}
+            {props.status.backed_up
+              ? "This removes this account and its local messages from this computer. You can restore it anytime with your 24 words."
+              : "You haven't backed up your 24 words yet! Signing out removes this account from this computer permanently unless you have your 24 words or another linked device."}
+          </p>
+          <div class="row wrap">
+            <button type="button" class="danger" disabled={busy()} onClick={() => void doSignOut()}>
+              {busy() ? "Signing out…" : "Yes, sign out"}
+            </button>
+            <button type="button" disabled={busy()} onClick={() => setConfirmSignOut(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      </Show>
+      <Show when={err()}>
+        <p class="error" role="alert" style={{ "margin-top": "0.5rem" }}>
+          {err()}
+        </p>
+      </Show>
+    </section>
   );
 }
 

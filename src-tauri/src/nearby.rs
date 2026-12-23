@@ -87,7 +87,7 @@ fn need(state: &App) -> Res<Arc<Nearby>> {
 
 /// The name and emoji to show: saved ones, else the account's first name and 👋.
 async fn profile(state: &App) -> (String, String) {
-    let s = Settings::load(&state.data);
+    let s = Settings::load(&state.data_dir());
     let mut name = s.nearby_name.clone();
     if name.is_empty()
         && let Ok(node) = state.node().await
@@ -120,10 +120,11 @@ pub async fn nearby_open(
     if name.is_empty() {
         return Err("Choose a name to show on Nearby.".into());
     }
-    let mut s = Settings::load(&state.data);
+    let data = state.data_dir();
+    let mut s = Settings::load(&data);
     s.nearby_name = name.clone();
     s.nearby_emoji = emoji.trim().to_owned();
-    s.save(&state.data)?;
+    s.save(&data)?;
     if let Some(n) = run(&state) {
         n.set_profile(&name, &emoji);
         n.stay(0);

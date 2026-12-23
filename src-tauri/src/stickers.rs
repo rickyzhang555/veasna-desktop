@@ -30,7 +30,7 @@ pub async fn sticker_file(state: State<'_, App>, sticker: Sticker) -> Res<Option
     if !matches!(sticker.check(), Some(Source::Server(_) | Source::P2p(_))) {
         return Ok(None);
     }
-    let dir = state.data.join("stickers");
+    let dir = state.data_dir().join("stickers");
     let path = dir.join(format!("{}.webp", sticker.sha256));
     let data = match std::fs::read(&path) {
         Ok(d) if sticker.file_matches(&d) => d,

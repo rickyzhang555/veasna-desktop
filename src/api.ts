@@ -327,6 +327,13 @@ export interface Status {
   key_home: "keychain" | "file" | null;
 }
 
+export interface ProfileView {
+  id: string;
+  name: string;
+  fingerprint: string;
+  active: boolean;
+}
+
 export interface Settings {
   relays: string[];
   mailboxes: string[];
@@ -586,9 +593,15 @@ export function errorText(e: unknown): string {
 export const api = {
   status: () => invoke<Status>("status"),
   openAccount: () => invoke<void>("open_account"),
+  listProfiles: () => invoke<ProfileView[]>("list_profiles"),
+  switchProfile: (id: string) => invoke<void>("switch_profile", { id }),
+  beginAddProfile: () => invoke<void>("begin_add_profile"),
+  cancelAddProfile: () => invoke<void>("cancel_add_profile"),
+  signOut: () => invoke<void>("sign_out"),
   createAccount: (name: string) => invoke<string[]>("create_account", { name }),
   restoreAccount: (name: string, phrase: string) => invoke<void>("restore_account", { name, phrase }),
   accountWords: () => invoke<string[]>("account_words"),
+  saveAccountWords: (path: string) => invoke<void>("save_account_words", { path }),
   confirmBackup: () => invoke<void>("confirm_backup"),
   contacts: () => invoke<Contact[]>("contacts"),
   myLink: () => invoke<string>("my_link"),

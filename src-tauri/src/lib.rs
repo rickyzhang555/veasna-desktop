@@ -12,6 +12,7 @@ mod nearby;
 mod photos;
 mod pictures;
 mod preview;
+mod profiles;
 mod qr;
 mod relay_admin;
 mod saved;
@@ -74,9 +75,10 @@ fn root_of(hex_str: &str) -> Res<[u8; 32]> {
     Ok(r)
 }
 
-/// The app's state: its folder and, once an account is open, the running device.
+/// The app's state: its base folder, the active profile id, and once open, the running device.
 pub struct App {
-    data: PathBuf,
+    base_data: PathBuf,
+    active_profile: std::sync::Mutex<String>,
     node: Mutex<Option<Arc<Node>>>,
     key_home: std::sync::Mutex<Option<vault::KeyHome>>,
     /// The code this device shows and waits on, if any.
@@ -90,13 +92,47 @@ pub struct App {
 }
 
 impl App {
+    pub fn profile_id(&self) -> String {
+        self.active_profile.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    pub fn set_profile_id(&self, id: String) {
+        *self.active_profile.lock().unwrap_or_else(|p| p.into_inner()) = id;
+    }
+
+    pub fn data_dir(&self) -> PathBuf {
+        profiles::dir_of(&self.base_data, &self.profile_id())
+    }
+
     fn db(&self) -> PathBuf {
-        self.data.join("account.db")
+        self.data_dir().join("account.db")
     }
 
     async fn node(&self) -> Res<Arc<Node>> {
         self.node.lock().await.clone().ok_or_else(|| "Your account is not open yet.".to_string())
     }
+}
+
+/// Stops the active account's network node, pairing task, and Nearby session cleanly.
+async fn stop_active(state: &App) {
+    pair_stop(state);
+    let nearby = state.nearby.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if let Some(n) = nearby {
+        n.stop().await;
+    }
+    let _ = state.link_offer.lock().await.take();
+    if let Some(node) = state.node.lock().await.take() {
+        node.shutdown().await;
+    }
+    *state.key_home.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+/// Keeps the active profile's name and fingerprint in sync inside `profiles.json`.
+fn sync_profile_meta(state: &App, name: &str, fingerprint: &str) {
+    let id = state.profile_id();
+    let mut reg = profiles::Registry::load(&state.base_data);
+    reg.upsert(&id, name, fingerprint);
+    let _ = reg.save(&state.base_data);
 }
 
 fn net_config(data: &Path) -> Res<NetConfig> {
@@ -132,10 +168,24 @@ fn relay_list_urls() -> Vec<String> {
 }
 
 /// Starts the device for an open account and forwards its events to the window.
-async fn start(app: &AppHandle, state: &App, core: Core) -> Res<()> {
-    let node = Node::start(core, net_config(&state.data)?).await.map_err(|e| {
+async fn start(app: &AppHandle, state: &App, mut core: Core) -> Res<()> {
+    // Share the public, officially signed relay list (PROTOCOL §10) across local profiles on this
+    // computer so newly added accounts can use pairing codes and relays right away.
+    match core.signed_relay_list().ok().flatten() {
+        Some(json) if !json.is_empty() => profiles::save_shared_relay_list(&state.base_data, &json),
+        _ => {
+            if let Some(json) = profiles::load_shared_relay_list(&state.base_data) {
+                let _ = core.offer_relay_list(&json, now());
+            }
+        }
+    }
+    let name = core.name().to_string();
+    let fp = core.fingerprint();
+    let data = state.data_dir();
+    let node = Node::start(core, net_config(&data)?).await.map_err(|e| {
         format!("Could not start the network: {e}. Another copy of Veasna Lite may be running.")
     })?;
+    sync_profile_meta(state, &name, &fp);
     if let Some(q) = node.quick_drop() {
         drop::forward(app, &q);
     }
@@ -272,7 +322,7 @@ async fn alert(app: &AppHandle, ev: &Event) {
         return;
     }
     let state = app.state::<App>();
-    let settings = Settings::load(&state.data);
+    let settings = Settings::load(&state.data_dir());
     let (note, unread) = {
         let node = state.node.lock().await;
         let Some(n) = node.as_ref() else { return };
@@ -375,7 +425,7 @@ struct Status {
 #[tauri::command]
 async fn status(state: State<'_, App>) -> Res<Status> {
     let account = state.db().exists();
-    let backed_up = Settings::load(&state.data).backed_up;
+    let backed_up = Settings::load(&state.data_dir()).backed_up;
     let key_home = *state.key_home.lock().unwrap_or_else(|p| p.into_inner());
     Ok(match state.node.lock().await.as_ref() {
         Some(n) => {
@@ -400,19 +450,91 @@ async fn status(state: State<'_, App>) -> Res<Status> {
     })
 }
 
-/// Opens the account on this computer.
-#[tauri::command]
-async fn open_account(app: AppHandle, state: State<'_, App>) -> Res<()> {
+async fn open_account_inner(app: &AppHandle, state: &App) -> Res<()> {
     if state.node.lock().await.is_some() {
         return Ok(());
     }
-    let (key, home) = vault::load(&state.data)?;
+    let data = state.data_dir();
+    let (key, home) = vault::load(&data)?;
     let store = Store::open(&state.db().to_string_lossy(), &key).map_err(|_| {
         "Could not open your account: its key does not fit. Restore it from your 24 words.".to_string()
     })?;
     let core = Core::load(store).map_err(plain)?;
     *state.key_home.lock().unwrap_or_else(|p| p.into_inner()) = Some(home);
-    start(&app, &state, core).await
+    start(app, state, core).await
+}
+
+/// Opens the account on this computer.
+#[tauri::command]
+async fn open_account(app: AppHandle, state: State<'_, App>) -> Res<()> {
+    open_account_inner(&app, &state).await
+}
+
+/// Lists all local accounts stored on this computer.
+#[tauri::command]
+async fn list_profiles(state: State<'_, App>) -> Res<Vec<profiles::ProfileView>> {
+    let reg = profiles::Registry::load(&state.base_data);
+    Ok(reg.views(&state.profile_id()))
+}
+
+/// Switches to another local account on this computer.
+#[tauri::command]
+async fn switch_profile(app: AppHandle, state: State<'_, App>, id: String) -> Res<()> {
+    if !profiles::valid_id(&id) {
+        return Err("Unknown account.".into());
+    }
+    let target_dir = profiles::dir_of(&state.base_data, &id);
+    if !target_dir.join("account.db").exists() {
+        return Err("That account is no longer on this computer.".into());
+    }
+    if id == state.profile_id() && state.node.lock().await.is_some() {
+        return Ok(());
+    }
+    stop_active(&state).await;
+    state.set_profile_id(id.clone());
+    let mut reg = profiles::Registry::load(&state.base_data);
+    reg.active = id;
+    let _ = reg.save(&state.base_data);
+    open_account_inner(&app, &state).await
+}
+
+/// Closes the current account and prepares a fresh profile slot so the user can create, link, or
+/// restore another account without deleting existing ones.
+#[tauri::command]
+async fn begin_add_profile(state: State<'_, App>) -> Res<()> {
+    stop_active(&state).await;
+    let new_id = profiles::next_id(&state.base_data, now());
+    state.set_profile_id(new_id);
+    Ok(())
+}
+
+/// Cancels adding a new account and returns to the previously active saved account.
+#[tauri::command]
+async fn cancel_add_profile(app: AppHandle, state: State<'_, App>) -> Res<()> {
+    pair_stop(&state);
+    let reg = profiles::Registry::load(&state.base_data);
+    let Some(first) = reg.profiles.iter().find(|p| p.id == reg.active).or_else(|| reg.profiles.first()) else {
+        return Ok(());
+    };
+    state.set_profile_id(first.id.clone());
+    open_account_inner(&app, &state).await
+}
+
+/// Signs out of the current account, removing its local database and key from this computer.
+/// If another local account exists, switches to it; otherwise returns to the welcome screen.
+#[tauri::command]
+async fn sign_out(app: AppHandle, state: State<'_, App>) -> Res<()> {
+    let cur_id = state.profile_id();
+    stop_active(&state).await;
+    profiles::wipe_dir(&state.base_data, &cur_id)?;
+    let mut reg = profiles::Registry::load(&state.base_data);
+    reg.remove(&cur_id);
+    reg.save(&state.base_data)?;
+    state.set_profile_id(reg.active.clone());
+    if state.db().exists() {
+        open_account_inner(&app, &state).await?;
+    }
+    Ok(())
 }
 
 fn check_name(name: &str) -> Res<String> {
@@ -430,7 +552,8 @@ fn new_store(state: &App) -> Res<Store> {
     if state.db().exists() {
         return Err("There is already an account on this computer.".into());
     }
-    let (key, home) = vault::create(&state.data)?;
+    let data = state.data_dir();
+    let (key, home) = vault::create(&data)?;
     *state.key_home.lock().unwrap_or_else(|p| p.into_inner()) = Some(home);
     Store::open(&state.db().to_string_lossy(), &key).map_err(plain)
 }
@@ -441,9 +564,10 @@ async fn create_account(app: AppHandle, state: State<'_, App>, name: String) -> 
     let name = check_name(&name)?;
     let core = Core::create(new_store(&state)?, &name, now()).map_err(plain)?;
     let words = words::split(&core.phrase());
-    let mut s = Settings::load(&state.data);
+    let data = state.data_dir();
+    let mut s = Settings::load(&data);
     s.backed_up = false;
-    s.save(&state.data)?;
+    s.save(&data)?;
     start(&app, &state, core).await?;
     Ok(words)
 }
@@ -456,12 +580,13 @@ async fn restore_account(app: AppHandle, state: State<'_, App>, name: String, ph
     if phrase.split(' ').count() != 24 {
         return Err("Type all 24 words, in order.".into());
     }
+    let data = state.data_dir();
     let store = new_store(&state)?;
     let core = match Core::restore(store, &phrase, &name, now()) {
         Ok(c) => c,
         Err(e) => {
             let _ = std::fs::remove_file(state.db());
-            vault::forget(&state.data);
+            vault::forget(&data);
             return Err(match e {
                 veasna_core::Error::Protocol(_) => {
                     "Those words don't make a valid backup. Check each word and its order.".to_string()
@@ -470,9 +595,9 @@ async fn restore_account(app: AppHandle, state: State<'_, App>, name: String, ph
             });
         }
     };
-    let mut s = Settings::load(&state.data);
+    let mut s = Settings::load(&data);
     s.backed_up = true;
-    s.save(&state.data)?;
+    s.save(&data)?;
     start(&app, &state, core).await
 }
 
@@ -482,12 +607,51 @@ async fn account_words(state: State<'_, App>) -> Res<Vec<String>> {
     Ok(words::split(&state.node().await?.core().phrase()))
 }
 
+/// Writes the 24 recovery words to a text file chosen by the user in the save dialog.
+#[tauri::command]
+async fn save_account_words(state: State<'_, App>, path: String) -> Res<()> {
+    let phrase = state.node().await?.core().phrase();
+    let list = words::split(&phrase);
+    let mut text = zeroize::Zeroizing::new(String::from(
+        "Veasna Lite — 24-Word Recovery Phrase\n\
+         Keep this file private and offline. Anyone with these words can access your account.\n\n",
+    ));
+    for (i, w) in list.iter().enumerate() {
+        text.push_str(&format!("{:>2}. {w}\n", i + 1));
+    }
+    text.push_str("\nSingle line:\n");
+    text.push_str(&list.join(" "));
+    text.push('\n');
+
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|_| "Could not save the backup file there. Pick another folder.".to_string())?;
+        f.write_all(text.as_bytes())
+            .map_err(|_| "Could not write the backup file. Pick another folder.".to_string())?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, text.as_bytes())
+            .map_err(|_| "Could not save the backup file there. Pick another folder.".to_string())?;
+    }
+    Ok(())
+}
+
 /// The person checked their words.
 #[tauri::command]
 async fn confirm_backup(state: State<'_, App>) -> Res<()> {
-    let mut s = Settings::load(&state.data);
+    let data = state.data_dir();
+    let mut s = Settings::load(&data);
     s.backed_up = true;
-    s.save(&state.data)
+    s.save(&data)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -834,7 +998,7 @@ struct DeviceView {
 #[tauri::command]
 async fn own_devices(state: State<'_, App>) -> Res<Vec<DeviceView>> {
     let node = state.node().await?;
-    let names = Settings::load(&state.data).device_names;
+    let names = Settings::load(&state.data_dir()).device_names;
     let list = node.core().own_devices(now()).map_err(plain)?;
     Ok(list
         .into_iter()
@@ -901,9 +1065,10 @@ async fn link_approve(state: State<'_, App>) -> Res<()> {
     if let Ok(after) = node.core().own_devices(now())
         && let Some(new) = after.into_iter().find(|d| !before.contains(&d.device_hex))
     {
-        let mut s = Settings::load(&state.data);
+        let data = state.data_dir();
+        let mut s = Settings::load(&data);
         s.device_names.insert(new.device_hex, name);
-        s.save(&state.data)?;
+        s.save(&data)?;
     }
     Ok(())
 }
@@ -983,20 +1148,21 @@ struct LinkEvent {
 /// Keeps the account the other device gave and starts.
 async fn finish_link(app: &AppHandle, linked: veasna_core::net::Linked) -> Res<()> {
     let state = app.state::<App>();
+    let data = state.data_dir();
     let store = new_store(&state)?;
     let mut core = match Core::from_link(store, &linked.grant, linked.dev, now()) {
         Ok(c) => c,
         Err(e) => {
             let _ = std::fs::remove_file(state.db());
-            vault::forget(&state.data);
+            vault::forget(&data);
             return Err(plain(e));
         }
     };
     let _ = core.offer_relay_list(&linked.relay_list_json, now());
     // The 24 words are already backed up on the other device's account.
-    let mut s = Settings::load(&state.data);
+    let mut s = Settings::load(&data);
     s.backed_up = true;
-    s.save(&state.data)?;
+    s.save(&data)?;
     start(app, &state, core).await
 }
 
@@ -2008,6 +2174,8 @@ async fn set_profile(
     let p = {
         let mut c = node.core();
         c.set_profile(&name, change, now()).map_err(plain)?;
+        let fp = c.fingerprint();
+        sync_profile_meta(&state, &name, &fp);
         c.person(&c.root(), now()).map_err(plain)?
     };
     node.kick();
@@ -2020,28 +2188,30 @@ async fn set_profile(
 
 #[tauri::command]
 async fn get_settings(state: State<'_, App>) -> Res<Settings> {
-    Ok(Settings::load(&state.data))
+    Ok(Settings::load(&state.data_dir()))
 }
 
 /// Saves the network settings and restarts the device with them.
 #[tauri::command]
 async fn set_settings(app: AppHandle, state: State<'_, App>, settings: Settings) -> Res<()> {
-    let mut s = Settings::load(&state.data);
+    let data = state.data_dir();
+    let mut s = Settings::load(&data);
     s.relays = settings.relays;
     s.mailboxes = settings.mailboxes;
     s.lan = settings.lan;
     s.check()?;
-    s.save(&state.data)?;
+    s.save(&data)?;
     restart(&app, &state).await
 }
 
 /// Saves the notification choices (no restart needed).
 #[tauri::command]
 async fn set_notify(state: State<'_, App>, notify: bool, notify_text: bool) -> Res<()> {
-    let mut s = Settings::load(&state.data);
+    let data = state.data_dir();
+    let mut s = Settings::load(&data);
     s.notify = notify;
     s.notify_text = notify_text;
-    s.save(&state.data)
+    s.save(&data)
 }
 
 /// Stops the running device, if any, and starts it again with the current settings. Boxed: a
@@ -2055,7 +2225,8 @@ fn restart<'a>(
         if let Some(node) = old {
             node.shutdown().await;
             drop(node);
-            let (key, _) = vault::load(&state.data)?;
+            let data = state.data_dir();
+            let (key, _) = vault::load(&data)?;
             let store = Store::open(&state.db().to_string_lossy(), &key).map_err(plain)?;
             start(app, state, Core::load(store).map_err(plain)?).await?;
         }
@@ -2089,10 +2260,12 @@ pub fn run() {
                 None => app.path().app_data_dir()?,
             };
             std::fs::create_dir_all(&data)?;
+            let reg = profiles::Registry::load(&data);
             #[cfg(feature = "inspect")]
             inspect::start(app.handle(), &data);
             app.manage(App {
-                data,
+                base_data: data,
+                active_profile: std::sync::Mutex::new(reg.active),
                 node: Mutex::new(None),
                 key_home: std::sync::Mutex::new(None),
                 pairing: std::sync::Mutex::new(None),
@@ -2170,9 +2343,15 @@ pub fn run() {
             link_new_show,
             link_new_cancel,
             open_account,
+            list_profiles,
+            switch_profile,
+            begin_add_profile,
+            cancel_add_profile,
+            sign_out,
             create_account,
             restore_account,
             account_words,
+            save_account_words,
             confirm_backup,
             contacts,
             my_link,

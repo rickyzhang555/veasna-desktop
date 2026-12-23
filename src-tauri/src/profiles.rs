@@ -64,11 +64,7 @@ pub fn valid_id(id: &str) -> bool {
 
 /// Where a profile's `account.db` and `settings.json` live.
 pub fn dir_of(base: &Path, id: &str) -> PathBuf {
-    if id == DEFAULT_ID || !valid_id(id) {
-        base.to_path_buf()
-    } else {
-        base.join("profiles").join(id)
-    }
+    if id == DEFAULT_ID || !valid_id(id) { base.to_path_buf() } else { base.join("profiles").join(id) }
 }
 
 /// Picks an id for a newly added account (`"default"` if the base slot is free).
@@ -101,11 +97,7 @@ impl Registry {
         }
 
         if reg.active.is_empty() || !reg.profiles.iter().any(|p| p.id == reg.active) {
-            reg.active = reg
-                .profiles
-                .first()
-                .map(|p| p.id.clone())
-                .unwrap_or_else(|| DEFAULT_ID.to_string());
+            reg.active = reg.profiles.first().map(|p| p.id.clone()).unwrap_or_else(|| DEFAULT_ID.to_string());
         }
         reg
     }
@@ -135,11 +127,8 @@ impl Registry {
     pub fn remove(&mut self, id: &str) {
         self.profiles.retain(|p| p.id != id);
         if self.active == id {
-            self.active = self
-                .profiles
-                .first()
-                .map(|p| p.id.clone())
-                .unwrap_or_else(|| DEFAULT_ID.to_string());
+            self.active =
+                self.profiles.first().map(|p| p.id.clone()).unwrap_or_else(|| DEFAULT_ID.to_string());
         }
     }
 
@@ -156,19 +145,24 @@ impl Registry {
     }
 }
 
-/// Deletes an account's local database, settings, and key from `dir` (and removes `dir` if it is a
-/// profile subdirectory).
+/// Deletes an account's local database, key, settings and cached files (and its folder, for a
+/// profile subdirectory). The database goes first: if it can't be removed, its key is still there
+/// and the account still opens.
 pub fn wipe_dir(base: &Path, id: &str) -> Result<(), String> {
     if !valid_id(id) {
         return Err("Unknown account.".into());
     }
     let dir = dir_of(base, id);
+    let db = dir.join("account.db");
+    if db.exists() {
+        std::fs::remove_file(&db).map_err(|e| format!("Could not remove local account data: {e}"))?;
+    }
     crate::vault::forget(&dir);
-    for name in ["account.db", "account.db-wal", "account.db-shm", "settings.json", "settings.json.new"] {
-        let p = dir.join(name);
-        if p.exists() {
-            std::fs::remove_file(&p).map_err(|e| format!("Could not remove local account data: {e}"))?;
-        }
+    for name in ["account.db-wal", "account.db-shm", "settings.json", "settings.json.new"] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    for name in ["stickers", "video-out"] {
+        let _ = std::fs::remove_dir_all(dir.join(name));
     }
     if id != DEFAULT_ID && dir.starts_with(base.join("profiles")) && dir.exists() {
         let _ = std::fs::remove_dir_all(&dir);
@@ -223,6 +217,16 @@ mod tests {
         reg2.save(dir.path()).expect("save2");
         assert_eq!(reg2.active, DEFAULT_ID);
         assert_eq!(reg2.profiles.len(), 1);
+    }
+
+    #[test]
+    fn a_database_that_cannot_be_removed_keeps_its_key() {
+        let dir = tempfile::tempdir().expect("dir");
+        // A folder in the database's place: removing it as a file fails on every system.
+        std::fs::create_dir(dir.path().join("account.db")).expect("db");
+        std::fs::write(dir.path().join("db.key"), [7u8; 32]).expect("key");
+        assert!(wipe_dir(dir.path(), DEFAULT_ID).is_err());
+        assert!(dir.path().join("db.key").exists(), "the account still opens");
     }
 
     #[test]

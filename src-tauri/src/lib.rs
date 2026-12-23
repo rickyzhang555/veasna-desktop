@@ -79,6 +79,9 @@ fn root_of(hex_str: &str) -> Res<[u8; 32]> {
 pub struct App {
     base_data: PathBuf,
     active_profile: std::sync::Mutex<String>,
+    /// Held while an account opens, closes, restarts or is switched, so two of these never overlap
+    /// (a restart for a new relay list must not open the account a switch is opening).
+    lifecycle: Mutex<()>,
     node: Mutex<Option<Arc<Node>>>,
     key_home: std::sync::Mutex<Option<vault::KeyHome>>,
     /// The code this device shows and waits on, if any.
@@ -113,7 +116,8 @@ impl App {
     }
 }
 
-/// Stops the active account's network node, pairing task, and Nearby session cleanly.
+/// Stops the active account's network node, pairing task, and Nearby session cleanly. The caller
+/// holds `lifecycle`.
 async fn stop_active(state: &App) {
     pair_stop(state);
     let nearby = state.nearby.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -467,6 +471,7 @@ async fn open_account_inner(app: &AppHandle, state: &App) -> Res<()> {
 /// Opens the account on this computer.
 #[tauri::command]
 async fn open_account(app: AppHandle, state: State<'_, App>) -> Res<()> {
+    let _turn = state.lifecycle.lock().await;
     open_account_inner(&app, &state).await
 }
 
@@ -477,7 +482,8 @@ async fn list_profiles(state: State<'_, App>) -> Res<Vec<profiles::ProfileView>>
     Ok(reg.views(&state.profile_id()))
 }
 
-/// Switches to another local account on this computer.
+/// Switches to another local account on this computer. If it can't be opened, the account that was
+/// open comes back, so one broken account never locks the person out of the others.
 #[tauri::command]
 async fn switch_profile(app: AppHandle, state: State<'_, App>, id: String) -> Res<()> {
     if !profiles::valid_id(&id) {
@@ -487,21 +493,30 @@ async fn switch_profile(app: AppHandle, state: State<'_, App>, id: String) -> Re
     if !target_dir.join("account.db").exists() {
         return Err("That account is no longer on this computer.".into());
     }
-    if id == state.profile_id() && state.node.lock().await.is_some() {
+    let _turn = state.lifecycle.lock().await;
+    let before = state.profile_id();
+    if id == before && state.node.lock().await.is_some() {
         return Ok(());
     }
     stop_active(&state).await;
-    state.set_profile_id(id.clone());
-    let mut reg = profiles::Registry::load(&state.base_data);
-    reg.active = id;
-    let _ = reg.save(&state.base_data);
-    open_account_inner(&app, &state).await
+    state.set_profile_id(id);
+    // `start` records the account as the active one, only once it is open.
+    if let Err(e) = open_account_inner(&app, &state).await {
+        stop_active(&state).await;
+        state.set_profile_id(before);
+        if state.db().exists() {
+            let _ = open_account_inner(&app, &state).await;
+        }
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Closes the current account and prepares a fresh profile slot so the user can create, link, or
 /// restore another account without deleting existing ones.
 #[tauri::command]
 async fn begin_add_profile(state: State<'_, App>) -> Res<()> {
+    let _turn = state.lifecycle.lock().await;
     stop_active(&state).await;
     let new_id = profiles::next_id(&state.base_data, now());
     state.set_profile_id(new_id);
@@ -511,11 +526,13 @@ async fn begin_add_profile(state: State<'_, App>) -> Res<()> {
 /// Cancels adding a new account and returns to the previously active saved account.
 #[tauri::command]
 async fn cancel_add_profile(app: AppHandle, state: State<'_, App>) -> Res<()> {
-    pair_stop(&state);
+    let _turn = state.lifecycle.lock().await;
     let reg = profiles::Registry::load(&state.base_data);
-    let Some(first) = reg.profiles.iter().find(|p| p.id == reg.active).or_else(|| reg.profiles.first()) else {
+    let Some(first) = reg.profiles.iter().find(|p| p.id == reg.active).or_else(|| reg.profiles.first())
+    else {
         return Ok(());
     };
+    stop_active(&state).await;
     state.set_profile_id(first.id.clone());
     open_account_inner(&app, &state).await
 }
@@ -524,15 +541,21 @@ async fn cancel_add_profile(app: AppHandle, state: State<'_, App>) -> Res<()> {
 /// If another local account exists, switches to it; otherwise returns to the welcome screen.
 #[tauri::command]
 async fn sign_out(app: AppHandle, state: State<'_, App>) -> Res<()> {
+    let _turn = state.lifecycle.lock().await;
     let cur_id = state.profile_id();
     stop_active(&state).await;
-    profiles::wipe_dir(&state.base_data, &cur_id)?;
+    if let Err(e) = profiles::wipe_dir(&state.base_data, &cur_id) {
+        // Nothing was removed: the account stays usable.
+        let _ = open_account_inner(&app, &state).await;
+        return Err(e);
+    }
     let mut reg = profiles::Registry::load(&state.base_data);
     reg.remove(&cur_id);
     reg.save(&state.base_data)?;
     state.set_profile_id(reg.active.clone());
     if state.db().exists() {
-        open_account_inner(&app, &state).await?;
+        // The person is signed out either way; the window shows why the next account didn't open.
+        let _ = open_account_inner(&app, &state).await;
     }
     Ok(())
 }
@@ -562,6 +585,7 @@ fn new_store(state: &App) -> Res<Store> {
 #[tauri::command]
 async fn create_account(app: AppHandle, state: State<'_, App>, name: String) -> Res<Vec<String>> {
     let name = check_name(&name)?;
+    let _turn = state.lifecycle.lock().await;
     let core = Core::create(new_store(&state)?, &name, now()).map_err(plain)?;
     let words = words::split(&core.phrase());
     let data = state.data_dir();
@@ -580,6 +604,7 @@ async fn restore_account(app: AppHandle, state: State<'_, App>, name: String, ph
     if phrase.split(' ').count() != 24 {
         return Err("Type all 24 words, in order.".into());
     }
+    let _turn = state.lifecycle.lock().await;
     let data = state.data_dir();
     let store = new_store(&state)?;
     let core = match Core::restore(store, &phrase, &name, now()) {
@@ -626,7 +651,7 @@ async fn save_account_words(state: State<'_, App>, path: String) -> Res<()> {
     #[cfg(unix)]
     {
         use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
         let mut f = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -634,6 +659,9 @@ async fn save_account_words(state: State<'_, App>, path: String) -> Res<()> {
             .mode(0o600)
             .open(&path)
             .map_err(|_| "Could not save the backup file there. Pick another folder.".to_string())?;
+        // `mode` only counts for a new file: replacing one must not keep it readable by others.
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|_| "Could not make the backup file private. Pick another folder.".to_string())?;
         f.write_all(text.as_bytes())
             .map_err(|_| "Could not write the backup file. Pick another folder.".to_string())?;
     }
@@ -1148,6 +1176,7 @@ struct LinkEvent {
 /// Keeps the account the other device gave and starts.
 async fn finish_link(app: &AppHandle, linked: veasna_core::net::Linked) -> Res<()> {
     let state = app.state::<App>();
+    let _turn = state.lifecycle.lock().await;
     let data = state.data_dir();
     let store = new_store(&state)?;
     let mut core = match Core::from_link(store, &linked.grant, linked.dev, now()) {
@@ -2221,6 +2250,7 @@ fn restart<'a>(
     state: &'a App,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Res<()>> + Send + 'a>> {
     Box::pin(async move {
+        let _turn = state.lifecycle.lock().await;
         let old = state.node.lock().await.take();
         if let Some(node) = old {
             node.shutdown().await;
@@ -2266,6 +2296,7 @@ pub fn run() {
             app.manage(App {
                 base_data: data,
                 active_profile: std::sync::Mutex::new(reg.active),
+                lifecycle: Mutex::new(()),
                 node: Mutex::new(None),
                 key_home: std::sync::Mutex::new(None),
                 pairing: std::sync::Mutex::new(None),

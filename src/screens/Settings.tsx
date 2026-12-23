@@ -22,6 +22,7 @@ export function SettingsPage(props: {
   const [settings, { refetch }] = createResource(api.getSettings);
   const [words, setWords] = createSignal<string[] | null>(null);
   const [confirmCopy, setConfirmCopy] = createSignal(false);
+  const [confirmSave, setConfirmSave] = createSignal(false);
   const [backupNote, setBackupNote] = createSignal("");
   const [backupError, setBackupError] = createSignal("");
   const [error, setError] = createSignal("");
@@ -39,6 +40,7 @@ export function SettingsPage(props: {
   };
 
   const saveWordsFile = async () => {
+    setConfirmSave(false);
     setBackupError("");
     setBackupNote("");
     try {
@@ -123,7 +125,15 @@ export function SettingsPage(props: {
                   <button class={props.status.backed_up ? "" : "primary"} onClick={showWords}>
                     Show my 24 words
                   </button>
-                  <button type="button" onClick={() => void saveWordsFile()}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBackupError("");
+                      setBackupNote("");
+                      setConfirmCopy(false);
+                      setConfirmSave(true);
+                    }}
+                  >
                     Save to text file…
                   </button>
                   <button
@@ -131,12 +141,29 @@ export function SettingsPage(props: {
                     onClick={() => {
                       setBackupError("");
                       setBackupNote("");
+                      setConfirmSave(false);
                       setConfirmCopy(true);
                     }}
                   >
                     Copy to clipboard
                   </button>
                 </div>
+                <Show when={confirmSave()}>
+                  <div class="warning" role="alert" style={{ "margin-top": "0.75rem" }}>
+                    <p>
+                      <strong>Save your 24 words to a file?</strong> Anyone who opens the file can use your account. Keep it
+                      off shared and cloud folders.
+                    </p>
+                    <div class="row wrap">
+                      <button type="button" class="primary" onClick={() => void saveWordsFile()}>
+                        Yes, save
+                      </button>
+                      <button type="button" onClick={() => setConfirmSave(false)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                </Show>
                 <Show when={confirmCopy()}>
                   <div class="warning" role="alert" style={{ "margin-top": "0.75rem" }}>
                     <p>
@@ -417,6 +444,9 @@ function AccountsSection(props: { status: Status; changed: () => void }) {
       <h3 id="accounts-title">Accounts</h3>
       <p class="muted">
         Keep more than one account on this computer and switch between them, or sign out of the current account.
+      </p>
+      <p class="muted">
+        Only the current account is online. Messages to your other accounts arrive when you switch to them.
       </p>
       <Show when={(profiles()?.length ?? 0) > 0}>
         <ul class="pick-list" aria-label="Accounts on this computer">

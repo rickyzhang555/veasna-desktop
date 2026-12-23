@@ -145,16 +145,18 @@ pub async fn drops(state: State<'_, App>) -> Res<Vec<DropView>> {
 /// Where taken drops are saved.
 #[tauri::command]
 pub async fn drop_folder(state: State<'_, App>) -> Res<String> {
-    Ok(folder(&Settings::load(&state.data), &state.data).display().to_string())
+    let data = state.data_dir();
+    Ok(folder(&Settings::load(&data), &data).display().to_string())
 }
 
 /// Saves another folder for taken drops ("" puts it back in Downloads).
 #[tauri::command]
 pub async fn set_drop_folder(state: State<'_, App>, path: String) -> Res<String> {
-    let mut s = Settings::load(&state.data);
+    let data = state.data_dir();
+    let mut s = Settings::load(&data);
     s.drop_folder = path;
-    s.save(&state.data)?;
-    let dir = folder(&s, &state.data);
+    s.save(&data)?;
+    let dir = folder(&s, &data);
     if let Ok(q) = qd(&state).await {
         q.set_save_dir(dir.clone());
     }

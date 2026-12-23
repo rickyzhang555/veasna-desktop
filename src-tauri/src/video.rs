@@ -69,7 +69,7 @@ pub async fn video_open(state: State<'_, App>, jobs: State<'_, Jobs>, path: Stri
     if !meta.is_file() {
         return Err("Pick a video, not a folder.".into());
     }
-    let dir = state.data.join("video-out");
+    let dir = state.data_dir().join("video-out");
     std::fs::create_dir_all(&dir).map_err(|_| "There is no room to prepare the video.".to_string())?;
     if jobs.0.lock().unwrap_or_else(|p| p.into_inner()).is_empty() {
         // Copies left by a run that ended while preparing (a crash, a forced quit) go now.
